@@ -1,0 +1,31 @@
+# 윈도우 PC 없이 관리센터를 빌드한다 — build.ps1 그대로 (윈도우 러너의 .NET Framework 4 csc).
+# 손으로만 돌린다 (Actions → build → Run workflow, 또는 gh workflow run build.yml). 결과는 아티팩트 'manager':
+# CoreDotSetup.exe 와 창 그림(ui\*.png — 100% 와 300% 흉내). 받아서 게시한다 (publish-manager.ps1 과 같은 일).
+name: build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: CoreDotSetup.exe
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File build.ps1
+      - name: 창 그려 보기 (100%)
+        continue-on-error: true
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1 -Scale 1
+      - name: 창 그려 보기 (300% 흉내)
+        continue-on-error: true
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1 -Scale 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manager
+          path: |
+            dist/CoreDotSetup.exe
+            dist/ui/
+          if-no-files-found: error
