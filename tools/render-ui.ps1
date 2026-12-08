@@ -67,7 +67,8 @@ function Shot($form, $name) {
     $form.Dispose()
 }
 
-function NewList($type) { [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($type)) }
+# 빈 목록을 그냥 돌려주면 PowerShell 이 풀어서 $null 이 된다 — 쉼표로 감싼다
+function NewList($type) { , [Activator]::CreateInstance([Collections.Generic.List``1].MakeGenericType($type)) }
 function Add($list, $item) { $list.GetType().GetMethod('Add').Invoke($list, @($item)) | Out-Null }
 function Make($type, $fields) {
     $o = [Activator]::CreateInstance($type)
@@ -83,7 +84,7 @@ foreach ($s in @(@('코어닷 관리센터', $false), @('Epson L8050', $true), @
                  @('IDP SMART Utility', $true), @('Logi Tune', $true), @('코어닷프린터', $true), @('자동 확인 등록', $false))) {
     Add $steps (Make $stepT @{ Title = $s[0]; Optional = $s[1] })
 }
-$form = [Activator]::CreateInstance((T 'CoreDot.SetupForm'), @($steps))
+$form = [Activator]::CreateInstance((T 'CoreDot.SetupForm'), @(, $steps))
 $states = (T 'CoreDot.SetupForm').GetField('states', $any).GetValue($form)
 $states[1].Text = '✔ 설치됨 3.80.05.00'; $states[3].Text = '… 드라이버 설치 중'; $states[4].Text = '✘ 설치 실패 (코드 1603)'
 Shot $form 'setup'
