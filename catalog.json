@@ -1,9 +1,9 @@
 {
   "manager": {
-    "version": "1.0.6",
-    "url": "https://github.com/CoreDotToday/coredot-setup/releases/download/v1.0.6/CoreDotSetup.exe",
-    "sha256": "b525eaca0510deed76fd38d6238e782a89a771356482e642456f6e768d32cac6",
-    "size": 103424
+    "version": "1.0.7",
+    "url": "https://github.com/CoreDotToday/coredot-setup/releases/download/v1.0.7/CoreDotSetup.exe",
+    "sha256": "dcc0fdbaef003adc07baf31d189534abed90b9ed4ddd848de843397244eb4c8a",
+    "size": 104960
   },
   "items": [
     {
