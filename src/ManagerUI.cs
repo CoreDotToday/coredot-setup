@@ -444,9 +444,11 @@ namespace CoreDot
             MinimumSize = new Size(UI.S(Math.Min(1060, w)), UI.S(480));
             Size = new Size(UI.S(w), UI.S(640));
 
+            // 좁은 화면(세로로 세운 4K 등)은 위 단추를 둘째 줄로 내려 안내 글이 한 줄을 다 쓰게
+            bool narrow = w < 900;
             var top = new Panel();
             top.Dock = DockStyle.Top;
-            top.Height = UI.S(64);
+            top.Height = UI.S(narrow ? 104 : 64);
             var title = new Label();
             title.Text = "코어닷 관리센터";
             title.Font = UI.Title;
@@ -456,13 +458,22 @@ namespace CoreDot
             info.ForeColor = UI.Muted;
             info.Font = UI.Small;
             info.AutoEllipsis = true;
-            UI.Place(info, 20, 40, Math.Max(200, Math.Min(520, w - 400)), 20);
+            UI.Place(info, 20, 40, narrow ? w - 40 : 520, 20);
             top.Controls.Add(info);
             var actions = new FlowLayoutPanel();
             actions.FlowDirection = FlowDirection.RightToLeft;
-            actions.Dock = DockStyle.Right;
-            actions.Width = UI.S(360);
-            actions.Padding = new Padding(0, UI.S(16), UI.S(14), 0);
+            if (narrow)
+            {
+                actions.Dock = DockStyle.Bottom;
+                actions.Height = UI.S(42);
+                actions.Padding = new Padding(0, UI.S(2), UI.S(14), 0);
+            }
+            else
+            {
+                actions.Dock = DockStyle.Right;
+                actions.Width = UI.S(360);
+                actions.Padding = new Padding(0, UI.S(16), UI.S(14), 0);
+            }
             actions.Controls.Add(UI.Btn("모두 설치 · 업데이트", delegate { InstallAll(); }));
             actions.Controls.Add(UI.Btn("새 버전 확인", delegate { Reload(); }));
             top.Controls.Add(actions);
@@ -639,21 +650,27 @@ namespace CoreDot
 
         int AddRow(int y, string name, string sub, string status, Color col, List<Control> btns)
         {
-            // y 는 바꾼 픽셀. 단추 묶음은 오른쪽에 제 너비만큼 — 상태 글이 들어갈 자리가 모자라면(세로 화면) 상태를 셋째 줄로
-            var row = new Panel();
+            // y 는 바꾼 픽셀. 단추 묶음은 오른쪽에 붙여(Dock) 제 너비만큼 — 너비는 줄을 목록에 넣은 뒤에 잰다(창에 들어가야 글꼴 ·
+            // 크기가 정해진다. 미리 재면 모자라 단추가 창 밖으로 나갔다). 상태 글 자리가 모자라면(세로 화면) 상태를 셋째 줄로
             int width = rows.ClientSize.Width;
+            var row = new Panel();
+            row.SetBounds(0, y, width, UI.S(58));
+            row.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            row.Padding = new Padding(0, UI.S(13), UI.S(14), 0);
             var flow = new FlowLayoutPanel();
             flow.FlowDirection = FlowDirection.RightToLeft;
             flow.WrapContents = false;
             flow.AutoSize = true;
             flow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            flow.Font = UI.Base;   // 창에 넣기 전에 단추 너비를 재므로 — 안 정하면 작은 기본 글꼴로 재서 모자란다
+            flow.Dock = DockStyle.Right;
             for (int i = btns.Count - 1; i >= 0; i--) flow.Controls.Add(btns[i]);
-            int flowW = flow.PreferredSize.Width, flowX = width - flowW - UI.S(14);
+            row.Controls.Add(flow);   // 먼저 넣어 맨 위에 — 글이 단추를 덮지 않게
+            rows.Controls.Add(row);
+            row.PerformLayout();
+            int flowX = width - UI.S(14) - flow.Width;
             bool wide = flowX - UI.S(254 + 8) >= UI.S(160);
             int height = UI.S(wide ? 58 : 82);
-            row.SetBounds(0, y, width, height);
-            row.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            row.Height = height;
             int nameW = wide ? UI.S(230) : Math.Max(UI.S(120), flowX - UI.S(18 + 8));
             var n = new Label();
             n.Text = name;
@@ -676,15 +693,11 @@ namespace CoreDot
             st.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             st.AutoEllipsis = true;
             row.Controls.Add(st);
-            flow.Location = new Point(flowX, UI.S(13));
-            flow.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-            row.Controls.Add(flow);
             var line = new Label();
             line.BorderStyle = BorderStyle.Fixed3D;
             line.SetBounds(UI.S(12), height - UI.S(2), width - UI.S(24), UI.S(2));
             line.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             row.Controls.Add(line);
-            rows.Controls.Add(row);
             return y + height;
         }
 

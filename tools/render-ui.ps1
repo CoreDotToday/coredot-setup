@@ -1,6 +1,7 @@
 ﻿# 관리센터 창을 그림으로 그려 본다 (빌드 점검 — 창을 띄우지 않고, 설치 · 확인 같은 일도 하지 않는다).
 #   powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1             # 100%
 #   powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1 -Scale 3    # 300% 흉내 (4K 키오스크)
+#   -Scale 1.4 는 이 PC 화면이 1024 너비면 창 너비가 세로 4K 300%(720) 와 같아진다
 # -Scale 3 은 글꼴과 UI.K 를 3배로 바꿔 그린다 — 체크 상자 그림만은 실제 300% 크기가 아니다. 화면 너비는 이 PC 그대로라
 # 좁은 화면(세로로 세운 4K)처럼 줄어든 배치가 같이 보인다.
 # 결과: dist\ui\<창>-<배율>x.png 와 report-<배율>x.txt — 글이 칸보다 높거나 넓어 잘리는 곳, 창 밖으로 나간 것.

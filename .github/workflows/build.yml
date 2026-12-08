@@ -1,6 +1,6 @@
 # 윈도우 PC 없이 관리센터를 빌드한다 — build.ps1 그대로 (윈도우 러너의 .NET Framework 4 csc).
 # 손으로만 돌린다 (Actions → build → Run workflow, 또는 gh workflow run build.yml). 결과는 아티팩트 'manager':
-# CoreDotSetup.exe 와 창 그림(ui\*.png — 100% 와 300% 흉내). 받아서 게시한다 (publish-manager.ps1 과 같은 일).
+# CoreDotSetup.exe 와 창 그림(ui\*.png — 100% · 세로 4K 너비 · 300% 흉내). 받아서 게시한다 (publish-manager.ps1 과 같은 일).
 name: build
 
 on:
@@ -18,6 +18,11 @@ jobs:
         continue-on-error: true
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1 -Scale 1
+      # 러너 화면(1024 너비)에서 1.4배면 창 너비가 세로 4K 300%(720) 와 같아진다 — 그 배치를 작게 본다
+      - name: 창 그려 보기 (세로 4K 너비)
+        continue-on-error: true
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File tools\render-ui.ps1 -Scale 1.4
       - name: 창 그려 보기 (300% 흉내)
         continue-on-error: true
         shell: powershell
