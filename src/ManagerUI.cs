@@ -20,14 +20,49 @@ namespace CoreDot
         public static readonly Color Bad = Color.Firebrick;
         public static readonly Color Muted = Color.DimGray;
 
+        /// <summary>화면 배율 (100% = 1). 이 프로그램은 dpiAware 라 글자는 윈도우 배율만큼 커진다 — 자리 · 크기도 같이 키워야
+        /// 글자와 체크 상자가 칸에 잘리지 않는다 (4K 세로 키오스크에서 글자가 잘리고 체크 표시가 안 보였다, 2026-12-08).
+        /// 창의 자리 · 크기는 모두 100% 기준 숫자로 적고 S() 로 바꾼다.</summary>
+        public static readonly float K = ScreenScale();
+
+        static float ScreenScale()
+        {
+            try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) return Math.Max(1f, g.DpiX / 96f); }
+            catch { return 1f; }
+        }
+
+        public static int S(int v) { return (int)Math.Round(v * K); }
+
+        public static void Place(Control c, int x, int y, int w, int h) { c.SetBounds(S(x), S(y), S(w), S(h)); }
+
+        /// <summary>창 너비(100% 기준)를 화면에 들어가게 줄인다 — 세로로 세운 화면은 좁다 (4K 세로 300% 면 720).</summary>
+        public static int Room(int want)
+        {
+            int avail = (int)(Screen.PrimaryScreen.WorkingArea.Width / K) - 40;
+            return Math.Max(360, Math.Min(want, avail));
+        }
+
+        /// <summary>너비를 정하고 줄을 바꿔 쓰는 글 — 높이는 글 길이와 배율대로 (y 는 이미 바꾼 픽셀: 앞 글의 Bottom 등).
+        /// 글꼴은 여기서 정한다 — 창에 넣기 전엔 창의 글꼴을 물려받지 않아 높이가 틀린다.</summary>
+        public static Label Wrap(string text, int x, int y, int w, Font font = null)
+        {
+            var l = new Label();
+            l.Font = font ?? Base;
+            l.MaximumSize = new Size(S(w), 0);
+            l.AutoSize = true;
+            l.Text = text;
+            l.Location = new Point(S(x), y);
+            return l;
+        }
+
         public static Button Btn(string text, EventHandler click)
         {
             var b = new Button();
             b.Text = text;
             b.AutoSize = true;
             b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            b.Padding = new Padding(6, 2, 6, 2);
-            b.Margin = new Padding(4, 0, 0, 0);
+            b.Padding = new Padding(S(6), S(2), S(6), S(2));
+            b.Margin = new Padding(S(4), 0, 0, 0);
             b.Click += click;
             return b;
         }
@@ -39,8 +74,8 @@ namespace CoreDot
             c.DropDownStyle = ComboBoxStyle.DropDownList;
             foreach (var m in Prefs.Modes) c.Items.Add(Prefs.Label(m));
             c.SelectedIndex = Math.Max(0, Array.IndexOf(Prefs.Modes, mode));
-            c.Width = 126;
-            c.Margin = new Padding(4, 2, 0, 0);
+            c.Width = S(126);
+            c.Margin = new Padding(S(4), S(2), 0, 0);
             c.SelectedIndexChanged += delegate { if (changed != null) changed(Prefs.Modes[c.SelectedIndex]); };
             return c;
         }
@@ -231,10 +266,14 @@ namespace CoreDot
             StartPosition = FormStartPosition.CenterScreen;
             TopMost = true;
 
+            int w = UI.Room(600) - 40;                    // 글을 쓰는 너비 (100% 기준) — 넓은 화면은 560
+            int stateW = Math.Max(140, w - 304), nameW = w - stateW - 4;
+
             head = new Label();
             head.Text = "설치하는 중입니다… 창을 닫지 마세요.";
             head.Font = UI.Title;
-            head.SetBounds(20, 16, 560, 30);
+            head.AutoEllipsis = true;
+            UI.Place(head, 20, 16, w, 30);
             Controls.Add(head);
 
             int y = 58;
@@ -242,13 +281,13 @@ namespace CoreDot
             {
                 var n = new Label();
                 n.Text = j.Title + "  " + (j.IsNew ? "(새로 추가) " + j.To : j.From + " → " + j.To);
-                n.SetBounds(20, y, 300, 24);
+                UI.Place(n, 20, y, nameW, 24);
                 n.AutoEllipsis = true;
                 Controls.Add(n);
                 var s = new Label();
                 s.Text = "기다리는 중";
                 s.ForeColor = UI.Muted;
-                s.SetBounds(324, y, 256, 24);
+                UI.Place(s, 24 + nameW, y, stateW, 24);
                 s.AutoEllipsis = true;
                 Controls.Add(s);
                 states[j.Id] = s;
@@ -256,9 +295,9 @@ namespace CoreDot
             }
             close = UI.Btn("닫기", delegate { Close(); });
             close.Enabled = false;
-            close.Location = new Point(500, y + 14);
+            close.Location = new Point(UI.S(20 + w) - close.PreferredSize.Width, UI.S(y + 14));
             Controls.Add(close);
-            ClientSize = new Size(600, y + 60);
+            ClientSize = new Size(UI.S(w + 40), UI.S(y + 60));
             FormClosing += delegate(object o, FormClosingEventArgs e) { if (!finished) e.Cancel = true; };
         }
 
@@ -332,10 +371,12 @@ namespace CoreDot
             TopMost = true;   // 키오스크 전체 화면 위로
             ShowInTaskbar = true;
 
+            int w = UI.Room(560) - 40;                    // 글을 쓰는 너비 (100% 기준) — 넓은 화면은 520
+
             var title = new Label();
             title.Text = "업데이트가 있습니다";
             title.Font = UI.Title;
-            title.SetBounds(20, 16, 520, 30);
+            UI.Place(title, 20, 16, w, 30);
             Controls.Add(title);
 
             int y = 58;
@@ -344,23 +385,19 @@ namespace CoreDot
                 var c = new CheckBox();
                 c.Checked = true;
                 c.Text = p.Title + "  —  " + p.From + " → " + p.To;
-                c.SetBounds(24, y, 510, 26);
+                c.AutoEllipsis = true;
+                UI.Place(c, 24, y, w - 10, 26);
                 c.Tag = p;
                 checks.Add(c);
                 Controls.Add(c);
                 y += 28;
             }
-            var warn = new Label();
-            warn.Text = "업데이트하면 그 프로그램이 잠깐 꺼졌다 다시 켜집니다. 인쇄 중이 아닐 때 눌러 주세요.";
+            var warn = UI.Wrap("업데이트하면 그 프로그램이 잠깐 꺼졌다 다시 켜집니다. 인쇄 중이 아닐 때 눌러 주세요.", 20, UI.S(y + 8), w);
             warn.ForeColor = UI.Warn;
-            warn.SetBounds(20, y + 8, 520, 42);
-            var hint = new Label();
-            hint.Text = "'알림만' 으로 고른 항목입니다. 관리센터 창에서 자동 업데이트로 바꿀 수 있습니다.";
-            hint.ForeColor = UI.Muted;
-            hint.Font = UI.Small;
-            hint.SetBounds(20, y + 50, 520, 22);
-            Controls.Add(hint);
             Controls.Add(warn);
+            var hint = UI.Wrap("'알림만' 으로 고른 항목입니다. 관리센터 창에서 자동 업데이트로 바꿀 수 있습니다.", 20, warn.Bottom + UI.S(8), w, UI.Small);
+            hint.ForeColor = UI.Muted;
+            Controls.Add(hint);
 
             var later = UI.Btn("나중에", delegate { DialogResult = DialogResult.Cancel; Close(); });
             var ok = UI.Btn("지금 설치", delegate
@@ -372,13 +409,13 @@ namespace CoreDot
             ok.Font = UI.Bold;
             var bar = new FlowLayoutPanel();
             bar.FlowDirection = FlowDirection.RightToLeft;
-            bar.SetBounds(20, y + 76, 520, 40);
+            bar.SetBounds(UI.S(20), hint.Bottom + UI.S(4), UI.S(w), UI.S(40));
             bar.Controls.Add(later);
             bar.Controls.Add(ok);
             Controls.Add(bar);
             AcceptButton = ok;
             CancelButton = later;
-            ClientSize = new Size(560, y + 124);
+            ClientSize = new Size(UI.S(w + 40), bar.Bottom + UI.S(8));
         }
 
         protected override void OnShown(EventArgs e)
@@ -403,40 +440,42 @@ namespace CoreDot
             Text = "코어닷 관리센터 " + Program.Version;
             Font = UI.Base;
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(1060, 480);
-            Size = new Size(1100, 640);
+            int w = UI.Room(1100);                        // 세로 화면이면 좁게 — 넓은 화면은 1100
+            MinimumSize = new Size(UI.S(Math.Min(1060, w)), UI.S(480));
+            Size = new Size(UI.S(w), UI.S(640));
 
             var top = new Panel();
             top.Dock = DockStyle.Top;
-            top.Height = 64;
+            top.Height = UI.S(64);
             var title = new Label();
             title.Text = "코어닷 관리센터";
             title.Font = UI.Title;
-            title.SetBounds(18, 12, 300, 28);
+            UI.Place(title, 18, 12, 300, 28);
             top.Controls.Add(title);
             info = new Label();
             info.ForeColor = UI.Muted;
             info.Font = UI.Small;
-            info.SetBounds(20, 40, 520, 20);
+            info.AutoEllipsis = true;
+            UI.Place(info, 20, 40, Math.Max(200, Math.Min(520, w - 400)), 20);
             top.Controls.Add(info);
             var actions = new FlowLayoutPanel();
             actions.FlowDirection = FlowDirection.RightToLeft;
             actions.Dock = DockStyle.Right;
-            actions.Width = 360;
-            actions.Padding = new Padding(0, 16, 14, 0);
+            actions.Width = UI.S(360);
+            actions.Padding = new Padding(0, UI.S(16), UI.S(14), 0);
             actions.Controls.Add(UI.Btn("모두 설치 · 업데이트", delegate { InstallAll(); }));
             actions.Controls.Add(UI.Btn("새 버전 확인", delegate { Reload(); }));
             top.Controls.Add(actions);
 
             var bottom = new FlowLayoutPanel();
             bottom.Dock = DockStyle.Bottom;
-            bottom.Height = 44;
-            bottom.Padding = new Padding(14, 8, 14, 0);
+            bottom.Height = UI.S(44);
+            bottom.Padding = new Padding(UI.S(14), UI.S(8), UI.S(14), 0);
             var tl = new Label();
             tl.Text = "문제 해결:";
             tl.AutoSize = true;
             tl.ForeColor = UI.Muted;
-            tl.Margin = new Padding(0, 6, 4, 0);
+            tl.Margin = new Padding(0, UI.S(6), UI.S(4), 0);
             bottom.Controls.Add(tl);
             bottom.Controls.Add(UI.Btn("프린터 설정 열기", delegate { UI.Open("ms-settings:printers", null); }));
             bottom.Controls.Add(UI.Btn("인쇄 대기열 비우기", delegate { ClearSpool(); }));
@@ -600,44 +639,53 @@ namespace CoreDot
 
         int AddRow(int y, string name, string sub, string status, Color col, List<Control> btns)
         {
+            // y 는 바꾼 픽셀. 단추 묶음은 오른쪽에 제 너비만큼 — 상태 글이 들어갈 자리가 모자라면(세로 화면) 상태를 셋째 줄로
             var row = new Panel();
-            row.SetBounds(0, y, rows.ClientSize.Width, 58);
+            int width = rows.ClientSize.Width;
+            var flow = new FlowLayoutPanel();
+            flow.FlowDirection = FlowDirection.RightToLeft;
+            flow.WrapContents = false;
+            flow.AutoSize = true;
+            flow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            flow.Font = UI.Base;   // 창에 넣기 전에 단추 너비를 재므로 — 안 정하면 작은 기본 글꼴로 재서 모자란다
+            for (int i = btns.Count - 1; i >= 0; i--) flow.Controls.Add(btns[i]);
+            int flowW = flow.PreferredSize.Width, flowX = width - flowW - UI.S(14);
+            bool wide = flowX - UI.S(254 + 8) >= UI.S(160);
+            int height = UI.S(wide ? 58 : 82);
+            row.SetBounds(0, y, width, height);
             row.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            int nameW = wide ? UI.S(230) : Math.Max(UI.S(120), flowX - UI.S(18 + 8));
             var n = new Label();
             n.Text = name;
             n.Font = UI.Bold;
-            n.SetBounds(18, 8, 230, 22);
+            n.SetBounds(UI.S(18), UI.S(8), nameW, UI.S(22));
             n.AutoEllipsis = true;
             row.Controls.Add(n);
             var s = new Label();
             s.Text = sub;
             s.Font = UI.Small;
             s.ForeColor = UI.Muted;
-            s.SetBounds(18, 31, 230, 20);
+            s.SetBounds(UI.S(18), UI.S(31), nameW, UI.S(20));
             s.AutoEllipsis = true;
             row.Controls.Add(s);
             var st = new Label();
             st.Text = status;
             st.ForeColor = col;
-            const int flowW = 560;
-            st.SetBounds(254, 18, Math.Max(160, row.Width - flowW - 270), 22);
+            if (wide) st.SetBounds(UI.S(254), UI.S(18), flowX - UI.S(254 + 8), UI.S(22));
+            else st.SetBounds(UI.S(18), UI.S(54), width - UI.S(36), UI.S(22));
             st.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             st.AutoEllipsis = true;
             row.Controls.Add(st);
-            var flow = new FlowLayoutPanel();
-            flow.FlowDirection = FlowDirection.RightToLeft;
-            flow.WrapContents = false;
-            flow.SetBounds(row.Width - flowW - 14, 13, flowW, 34);
+            flow.Location = new Point(flowX, UI.S(13));
             flow.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-            for (int i = btns.Count - 1; i >= 0; i--) flow.Controls.Add(btns[i]);
             row.Controls.Add(flow);
             var line = new Label();
             line.BorderStyle = BorderStyle.Fixed3D;
-            line.SetBounds(12, 56, row.Width - 24, 2);
+            line.SetBounds(UI.S(12), height - UI.S(2), width - UI.S(24), UI.S(2));
             line.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
             row.Controls.Add(line);
             rows.Controls.Add(row);
-            return y + 58;
+            return y + height;
         }
 
         void InstallAll()

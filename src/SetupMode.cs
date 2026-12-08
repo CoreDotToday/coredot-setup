@@ -518,7 +518,7 @@ namespace CoreDot
             var f = new Form();
             f.FormBorderStyle = FormBorderStyle.None;
             f.StartPosition = FormStartPosition.CenterScreen;
-            f.Size = new Size(380, 90);
+            f.Size = new Size(UI.S(380), UI.S(90));
             f.BackColor = Color.White;
             f.TopMost = true;
             var l = new Label();
@@ -552,22 +552,26 @@ namespace CoreDot
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
 
+            // 자리 · 크기는 100% 기준 숫자를 UI.S 로 바꾼다 — 4K 세로 키오스크(배율 300%)에서 글자가 칸에 잘리고 체크 표시가 안 보였다.
+            // 세로 화면은 좁아 글 너비(w)를 화면에 맞춰 줄이고, 줄이 모자란 만큼은 상태 칸이 줄어든다
+            int w = UI.Room(740) - 40;                    // 넓은 화면은 700
+            int stateW = Math.Max(140, w - 398), nameW = w - stateW - 144;
+
             head = new Label();
             head.Text = "설치할 드라이버 · 프로그램을 고르세요";
             head.Font = UI.Title;
-            head.SetBounds(20, 14, 700, 28);
+            head.AutoEllipsis = true;
+            UI.Place(head, 20, 14, w, 28);
             Controls.Add(head);
-            var sub = new Label();
-            sub.Text = "설치할 것과 업데이트 방식(자동 · 알림만 · 안 함)을 고르세요. 관리센터는 늘 자동 업데이트됩니다. 고르지 않은 것은 알리지 않으며, 나중에 관리센터 창에서 설치 · 변경할 수 있습니다.";
+            var sub = UI.Wrap("설치할 것과 업데이트 방식(자동 · 알림만 · 안 함)을 고르세요. 관리센터는 늘 자동 업데이트됩니다. 고르지 않은 것은 알리지 않으며, 나중에 관리센터 창에서 설치 · 변경할 수 있습니다.",
+                20, UI.S(44), w, UI.Small);
             sub.ForeColor = UI.Muted;
-            sub.Font = UI.Small;
-            sub.SetBounds(20, 44, 700, 38);
             Controls.Add(sub);
 
             states = new Label[steps.Count];
             picks = new CheckBox[steps.Count];
             modes = new ComboBox[steps.Count];
-            int y = 90;
+            int y = sub.Bottom + UI.S(8), line = UI.S(28);   // 바꾼 픽셀
             for (int i = 0; i < steps.Count; i++)
             {
                 var step = steps[i];
@@ -577,9 +581,9 @@ namespace CoreDot
                     c.Text = step.Title;
                     c.Checked = step.Selected;
                     c.AutoEllipsis = true;
-                    c.SetBounds(20, y, 254, 24);
+                    c.SetBounds(UI.S(20), y, UI.S(nameW), UI.S(24));
                     var mb = UI.ModeBox(step.Mode, delegate(string m) { step.Mode = m; });
-                    mb.SetBounds(278, y - 1, 130, 24);
+                    mb.SetBounds(UI.S(24 + nameW), y - UI.S(1), UI.S(130), UI.S(24));
                     mb.Enabled = step.Selected;
                     c.CheckedChanged += delegate { step.Selected = c.Checked; mb.Enabled = c.Checked; };
                     Controls.Add(c);
@@ -591,20 +595,20 @@ namespace CoreDot
                 {
                     var n = new Label();
                     n.Text = step.Title;
-                    n.SetBounds(24, y, 250, 24);
+                    n.SetBounds(UI.S(24), y, UI.S(nameW - 4), UI.S(24));
                     n.AutoEllipsis = true;
                     Controls.Add(n);
                 }
                 var s = new Label();
                 s.ForeColor = UI.Muted;
-                s.SetBounds(418, y, 300, 24);
+                s.SetBounds(UI.S(164 + nameW), y, UI.S(stateW), UI.S(24));
                 s.AutoEllipsis = true;
                 Controls.Add(s);
                 states[i] = s;
-                y += 28;
+                y += line;
             }
             bar = new ProgressBar();
-            bar.SetBounds(20, y + 10, 700, 14);
+            bar.SetBounds(UI.S(20), y + UI.S(10), UI.S(w), UI.S(14));
             bar.Maximum = steps.Count;
             Controls.Add(bar);
 
@@ -613,12 +617,12 @@ namespace CoreDot
             close = UI.Btn("닫기", delegate { Close(); });
             var flow = new FlowLayoutPanel();
             flow.FlowDirection = FlowDirection.RightToLeft;
-            flow.SetBounds(20, y + 36, 700, 40);
+            flow.SetBounds(UI.S(20), y + UI.S(36), UI.S(w), UI.S(40));
             flow.Controls.Add(close);
             flow.Controls.Add(go);
             Controls.Add(flow);
             AcceptButton = go;
-            ClientSize = new Size(740, y + 86);
+            ClientSize = new Size(UI.S(w + 40), y + UI.S(86));
             FormClosing += delegate(object o, FormClosingEventArgs e) { if (running) e.Cancel = true; };
         }
 
