@@ -35,6 +35,20 @@
       "size": 37543449
     },
     {
+      "id": "epson-cw-c6540a",
+      "name": "Epson CW-C6540A",
+      "kind": "driver",
+      "source": "drivers/epson-cw-c6540a",
+      "inf": "e_of1daj.inf",
+      "printers": [
+        "EPSON CW-C6540A"
+      ],
+      "version": "1.10.00.00",
+      "url": "https://github.com/CoreDotToday/coredot-setup/releases/download/packages/epson-cw-c6540a-1.10.00.00.zip",
+      "sha256": "b92cee2cad1884a6955357352f4f75640632fa0536c3fb5a3f3009b495f4456e",
+      "size": 37961125
+    },
+    {
       "id": "evolis-suite",
       "name": "Evolis 카드 프린터 (Premium Suite 2)",
       "kind": "exe",

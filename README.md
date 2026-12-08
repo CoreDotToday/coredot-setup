@@ -14,6 +14,7 @@
 | 항목 | 종류 |
 |---|---|
 | Epson L8050 · L18050 | 프린터 드라이버 |
+| Epson CW-C6540A | 라벨 프린터 드라이버 |
 | Evolis 카드 프린터 (Agilia 등) | 프린터 드라이버 |
 | IDP SMART-32 | 프린터 드라이버 (상태 감시 Watchman 자동 실행) |
 | .NET 9 데스크톱 런타임 | SMART Agent 실행에 필요 (SMART Utility 를 고르면 저절로 먼저 설치) |
