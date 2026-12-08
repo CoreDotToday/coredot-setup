@@ -105,17 +105,20 @@ $create.Invoke($hub, @($true)) | Out-Null
 $hub.PerformLayout()
 $addRow = $hubT.GetMethod('AddRow', $any)
 $btn = $ui.GetMethod('Btn'); $mode = $ui.GetMethod('ModeBox')
-function Btns([string[]]$texts, [bool]$withMode) {
-    $l = New-Object 'Collections.Generic.List[Windows.Forms.Control]'
-    if ($withMode) { $l.Add($mode.Invoke($null, @('auto', $null))) }
-    foreach ($t in $texts) { $l.Add($btn.Invoke($null, @($t, $null))) }
-    , $l
+# PowerShell 이 감싼 값(PSObject)은 Invoke 에 못 넘긴다 — 목록 · 줄 높이는 형을 밝혀 넘긴다
+function Row([int]$y, [string]$name, [string]$sub, [string]$status, [Drawing.Color]$col, [string[]]$texts, [bool]$withMode) {
+    $l = [Collections.Generic.List[Windows.Forms.Control]]::new()   # New-Object 는 PSObject 로 감싼다
+    if ($withMode) { $l.Add([Windows.Forms.Control]$mode.Invoke($null, @('auto', $null))) }
+    foreach ($t in $texts) { $l.Add([Windows.Forms.Control]$btn.Invoke($null, @($t, $null))) }
+    $args2 = New-Object object[] 6
+    $args2[0] = $y; $args2[1] = $name; $args2[2] = $sub; $args2[3] = $status; $args2[4] = $col; $args2[5] = $l.psobject.BaseObject
+    [int]$addRow.Invoke($hub, $args2)
 }
 $y = 0
-$y = $addRow.Invoke($hub, @($y, '코어닷프린터', '2.10.16', '최신 · 실행 중', [Drawing.Color]::Green, (Btns @('열기', '다시 받기') $true)))
-$y = $addRow.Invoke($hub, @($y, 'Epson CW-C6540A', '드라이버 1.10.00.00', '프린터 1대 연결됨', [Drawing.Color]::Green, (Btns @('인쇄 설정', '다시 설치') $true)))
-$y = $addRow.Invoke($hub, @($y, 'IDP SMART-32', '드라이버 2.26.10.20', '프린터 2대 중 1대 연결됨', [Drawing.Color]::DarkOrange, (Btns @('프린터 2대', '프린터 도구', '헤드 청소', '다시 설치') $true)))
-$y = $addRow.Invoke($hub, @($y, 'Logi Tune', '—  (최신 3.15.96.0)', '설치 안 됨', [Drawing.Color]::Firebrick, (Btns @('설치') $false)))
+$y = Row $y '코어닷프린터' '2.10.16' '최신 · 실행 중' ([Drawing.Color]::Green) @('열기', '다시 받기') $true
+$y = Row $y 'Epson CW-C6540A' '드라이버 1.10.00.00' '프린터 1대 연결됨' ([Drawing.Color]::Green) @('인쇄 설정', '다시 설치') $true
+$y = Row $y 'IDP SMART-32' '드라이버 2.26.10.20' '프린터 2대 중 1대 연결됨' ([Drawing.Color]::DarkOrange) @('프린터 2대', '프린터 도구', '헤드 청소', '다시 설치') $true
+$y = Row $y 'Logi Tune' '—  (최신 3.15.96.0)' '설치 안 됨' ([Drawing.Color]::Firebrick) @('설치') $false
 $hubT.GetField('info', $any).GetValue($hub).Text = '3개 항목을 설치하거나 업데이트할 수 있습니다  ·  15:30 확인'
 Shot $hub 'hub'
 
