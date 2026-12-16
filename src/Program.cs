@@ -5,6 +5,7 @@
 //   --service             → 백그라운드 설치 (작업 스케줄러 \CoreDot\Installer, SYSTEM)
 //   --setup [/silent] [/items:id,id,…]  → 설치 (관리자). 창에서는 고르고, /silent 는 /items 에 적은 것만 (없으면 전부)
 //   --uninstall           → 제거
+//   --autologon           → 자동 로그인 켜기 창 (관리센터가 관리자 확인을 받아 띄움 — 비밀번호를 그 프로세스가 바로 LSA 에)
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -46,6 +47,7 @@ namespace CoreDot
                 return SetupMode.Run(silent, only);
             }
             if (a.Contains("--check")) return Check();
+            if (a.Contains("--autologon")) return AutoLogon.RunElevated();   // 키오스크 설정 › 자동 로그인 [켜기] (관리자 확인 뒤 한 번)
 
             bool installed = string.Equals(SetupMode.SelfPath(), Path.GetFullPath(Paths.ManagerExe), StringComparison.OrdinalIgnoreCase);
             if (!installed)

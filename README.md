@@ -36,7 +36,16 @@ Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe
   - 설치 안 한 것 · 목록에 새로 추가된 것은 알리지 않습니다 — 관리센터 창에서 [설치] 하면 그때부터 자동 업데이트 대상
 - **관리자 확인 없이 설치**: 설치는 SYSTEM 권한의 작업(`\CoreDot\Installer`)이 합니다
 - **스스로 업데이트**: 관리센터 새 판도 같은 방식으로 저절로 바뀝니다
-- 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더
+- 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더 · **로그 내보내기** (바탕 화면에 zip — 관리센터 · 서비스 · 코어닷프린터 로그, 판 기록, 목록, 설정, PC 정보 · 프린터 · 디스크. 토큰 · 연결 키 · 비밀번호는 \*\*\* 로 가림)
+- 창 위에 **PC 이름 · Windows 판 · 랜 IP**
+- **코어닷프린터 [앞 판으로]**: 업데이트 때마다 바꾸기 전 exe 를 `CoreDotPrinter.prev.exe` 로 두고(판 · SHA256 은 `version.txt` 의 `prev_tag` · `prev_sha256`) 되돌릴 수 있습니다. 되돌린 뒤 업데이트 방식은 '업데이트 안 함' — 다시 새 판을 받으려면 [자동 업데이트]. 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 저절로 앞 판으로 되돌립니다
+- **[키오스크 설정]** (항목마다 지금 상태 · 경고 · [되돌리기]):
+  - 절전 · 화면 꺼짐 끔 — 전원 계획(AC)의 화면 · 절전 · 최대 절전 '안 함', USB 선택적 절전 끔 (SYSTEM 서비스)
+  - 행사 중 업데이트 재시작 막기 — 정책 `NoAutoRebootWithLoggedOnUsers=1` · `SetActiveHours` 6~24시, 설정 앱의 사용 시간 6~24시, [7일 멈추기] = 설정 앱의 '업데이트 일시 중지' 값 (SYSTEM 서비스). **한계**: Windows Home 은 `HKLM\Software\Policies` 의 업데이트 정책을 따르지 않아 재시작 막기는 안 먹고 사용 시간 · 일시 중지만 됩니다. 사용 시간은 18시간이 최대라 0~6시에는 재시작할 수 있습니다. 회사 그룹 정책(도메인)이 있으면 그것이 이깁니다
+  - 알림 끄기 — 로그인한 사용자의 HKCU (`ToastEnabled=0` 등, 관리센터가 직접)
+  - 자동 로그인 — [켜기] 는 관리센터를 관리자 확인(UAC)을 받아 `--autologon` 으로 한 번 띄우고, 그 창에 적은 비밀번호를 그 프로세스가 확인(LogonUser) 뒤 `LsaStorePrivateData("DefaultPassword")` 로 바로 넣습니다 (요청 파일 · 명령줄 · 로그를 거치지 않음, 평문 `Winlogon\DefaultPassword` 는 지움). 끄기는 서비스가 LSA 비밀까지 지웁니다
+  - 코어닷프린터 중앙 주소 — 코어닷프린터 설정(`%LOCALAPPDATA%\CoreDotPrinter\config.json`, 못 쓰는 PC 는 exe 옆)의 `central_url` 한 칸만 고칩니다 (나머지는 글자 그대로, 고치기 전 사본 `config.json.manager.bak`). 켜져 있으면 닫고 저장한 뒤 다시 켭니다
+  - 서비스는 `.kio` 요청 파일의 `action: kiosk` 와 정해 둔 id(`power.set` · `power.undo` · `wu.set` · `wu.undo` · `wupause.set` · `wupause.undo` · `autologon.undo`) 하나만 받습니다. 바꾸기 전 값은 `ProgramData\CoreDot\kiosk-backup.json` (관리자만 쓰기)
 - 제거: 제어판 › 프로그램 › **코어닷 관리센터** (드라이버 · 프로그램 · 코어닷프린터는 남김)
 
 ## 프로그램 추가 · 업데이트 (관리자용)
@@ -104,6 +113,9 @@ src\Engine.cs      다운로드 · 검증 · 드라이버(pnputil) · 프로그�
 src\ManagerUI.cs   관리센터 창 · 진행 창 · 설치/업데이트 공용(Updater)
 src\SetupMode.cs   첫 설치 · 작업 스케줄러 · 바로 가기 · 제어판 · 예전 코어닷프린터 자리에서 옮겨 오기 · 제거
 src\Common.cs      공용 (로그 · HTTP · 해시 · 코어닷프린터 업데이트)
+src\Kiosk.cs       키오스크 설정 (절전 · 업데이트 · 알림 · 자동 로그인 — 계획 · 서비스 동작 · LSA)
+src\KioskUI.cs     키오스크 설정 창 · 자동 로그인 창 (--autologon)
+src\PrinterExtras.cs  코어닷프린터 앞 판 · 중앙 주소, 로그 내보내기, PC 정보
 build.ps1          → dist\CoreDotSetup.exe (윈도우 기본 .NET Framework 4 csc, 설치할 것 없음)
 tools\             publish-packages · publish-manager · export-drivers
 ```

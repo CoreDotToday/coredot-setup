@@ -176,8 +176,15 @@ namespace CoreDot
                 try
                 {
                     var pr = printer ?? Core.GetLatestPrinter();
-                    Core.UpdatePrinterApp(pr, false, delegate(string s) { Set("coredotprinter", "installing", s); });
-                    Set("coredotprinter", "done", pr.Tag + " 설치 완료");
+                    bool runningBefore = PrinterRollback.AppCount() > 0;
+                    bool changed = Core.UpdatePrinterApp(pr, false, delegate(string s) { Set("coredotprinter", "installing", s); });
+                    // 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 앞 판으로 되돌린다 (그 뒤 '업데이트 안 함')
+                    if (changed && !interactive && runningBefore && PrinterRollback.WatchAfterAutoUpdate(pr.Tag))
+                    {
+                        Set("coredotprinter", "error", pr.Tag + " 이 켜지지 않아 앞 판으로 되돌림");
+                        r.Fails++;
+                    }
+                    else Set("coredotprinter", "done", pr.Tag + " 설치 완료");
                 }
                 catch (Exception e)
                 {
@@ -562,8 +569,9 @@ namespace CoreDot
     class HubForm : Form
     {
         readonly Panel rows;
-        readonly Label info;
+        readonly Label info, pc;
         CatalogData cat;
+        string prevTag, rolledBack;
         ReleaseInfo printer;
         List<Catalog.Pending> pending = new List<Catalog.Pending>();
         bool busy;
@@ -587,7 +595,16 @@ namespace CoreDot
             title.Text = "코어닷 관리센터";
             title.Font = UI.Title;
             UI.Place(title, 18, 12, 300, 28);
+            title.Width = TextRenderer.MeasureText(title.Text, UI.Title).Width + UI.S(4);
             top.Controls.Add(title);
+            // PC 이름 · Windows · 랜 IP — 제목 옆 (전화 · 원격으로 도울 때 바로 읽어 주게)
+            pc = new Label();
+            pc.ForeColor = UI.Muted;
+            pc.Font = UI.Small;
+            pc.AutoEllipsis = true;
+            pc.SetBounds(title.Right + UI.S(8), UI.S(18), UI.S((narrow ? w - 36 : w - 500)) - title.Right - UI.S(8), UI.S(20));
+            try { pc.Text = PcInfo.Line(); } catch { }
+            top.Controls.Add(pc);
             info = new Label();
             info.ForeColor = UI.Muted;
             info.Font = UI.Small;
@@ -605,11 +622,12 @@ namespace CoreDot
             else
             {
                 actions.Dock = DockStyle.Right;
-                actions.Width = UI.S(360);
+                actions.Width = UI.S(480);
                 actions.Padding = new Padding(0, UI.S(16), UI.S(14), 0);
             }
             actions.Controls.Add(UI.Btn("모두 설치 · 업데이트", delegate { InstallAll(); }));
             actions.Controls.Add(UI.Btn("새 버전 확인", delegate { Reload(); }));
+            actions.Controls.Add(UI.Btn("키오스크 설정", delegate { using (var f = new KioskForm()) f.ShowDialog(this); }));
             top.Controls.Add(actions);
 
             var bottom = new FlowLayoutPanel();
@@ -625,6 +643,7 @@ namespace CoreDot
             bottom.Controls.Add(UI.Btn("프린터 설정 열기", delegate { UI.Open("ms-settings:printers", null); }));
             bottom.Controls.Add(UI.Btn("인쇄 대기열 비우기", delegate { ClearSpool(); }));
             bottom.Controls.Add(UI.Btn("로그 폴더", delegate { UI.Open("explorer.exe", "\"" + Path.GetDirectoryName(Paths.ServiceLog) + "\""); }));
+            bottom.Controls.Add(UI.Btn("로그 내보내기", delegate { ExportLogs(); }));
 
             rows = new Panel();
             rows.Dock = DockStyle.Fill;
@@ -658,11 +677,16 @@ namespace CoreDot
                 var have = new Dictionary<string, string>();
                 if (cat != null) foreach (var it in cat.Items) have[it.Id] = Catalog.InstalledVersion(it);
                 string app = Core.InstalledVersion();
-                bool running = Core.FindAppProcesses().Count > 0;
+                bool running = PrinterRollback.AppCount() > 0;
+                string prev = PrinterRollback.PrevTag(), rb = app == null ? null : PrinterRollback.RolledBack();
+                string line = null;
+                try { line = PcInfo.Line(); } catch { }
                 Post(delegate
                 {
                     busy = false;
                     pending = p;
+                    prevTag = prev; rolledBack = rb;
+                    if (line != null) pc.Text = line;
                     Build(have, printers, app, running);
                     if (err != null) info.Text = err;
                     else info.Text = (cat != null && cat.FromCache ? "인터넷 연결 안 됨 — 마지막으로 받은 목록 · " : "")
@@ -712,14 +736,18 @@ namespace CoreDot
             // 코어닷프린터
             {
                 var p = PendingFor("coredotprinter");
-                string status, sub = app == null ? "설치 안 됨" : app;
+                string status, sub = app == null ? "설치 안 됨" : app + (rolledBack != null ? "  (앞 판으로 되돌림" + (rolledBack == "auto" ? " — 새 판이 켜지지 않음" : "") + ")" : "");
                 Color col;
+                string mode;
+                if (!prefs.TryGetValue("coredotprinter", out mode)) mode = Prefs.Auto;
                 if (app == null) { status = "설치 안 됨"; col = UI.Bad; }
+                else if (rolledBack != null && mode == Prefs.Off) { status = "자동으로 다시 받으려면 [자동 업데이트]"; col = UI.Warn; }
                 else if (p != null) { status = "업데이트 있음 → " + p.To; col = UI.Warn; }
                 else { status = running ? "최신 · 실행 중" : "최신 · 꺼져 있음"; col = UI.Ok; }
                 var btns = new List<Control>();
                 if (app != null) btns.Add(ModeFor("coredotprinter", prefs));
                 if (app != null) btns.Add(UI.Btn("열기", delegate { Core.StartApp(false); }));
+                if (app != null && prevTag != null) { string pt = prevTag; btns.Add(UI.Btn("앞 판으로", delegate { RollbackPrinter(app, pt); })); }
                 btns.Add(ActionButton("coredotprinter", app == null ? "설치" : p != null ? "업데이트" : null, "코어닷프린터", app, printer == null ? null : printer.Tag));
                 if (app != null) btns.Add(RemoveButton("coredotprinter", "코어닷프린터", app, have));
                 AddRow("코어닷프린터", sub, status, col, btns);
@@ -963,6 +991,56 @@ namespace CoreDot
                 }
             }
             Reload();
+        }
+
+        /// <summary>[앞 판으로] — 사용자 권한으로 (코어닷프린터는 사용자 쪽에서 바꾼다). 되돌린 뒤 '업데이트 안 함'.</summary>
+        void RollbackPrinter(string cur, string prev)
+        {
+            if (busy) return;
+            if (MessageBox.Show(this, "코어닷프린터를 " + cur + " 에서 앞 판 " + prev + " 으로 되돌립니다.\r\n켜져 있으면 잠깐 닫았다가 다시 켭니다. 인쇄 중이 아닐 때 하세요.\r\n\r\n"
+                + "되돌린 뒤에는 업데이트 방식이 '업데이트 안 함' 으로 바뀝니다 (아니면 다음 확인 때 다시 새 판으로 바뀝니다).\r\n계속할까요?",
+                "앞 판으로", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            busy = true;
+            info.Text = "앞 판으로 되돌리는 중…";
+            var t = new Thread(delegate()
+            {
+                string err = null, tag = null;
+                try { tag = PrinterRollback.Rollback(delegate(string s) { Post(delegate { info.Text = s; }); }, "manual", false); }
+                catch (Exception e) { err = e.Message; Core.Log("앞 판으로 되돌리기 실패: " + e); }
+                Post(delegate
+                {
+                    busy = false;
+                    if (err != null) MessageBox.Show(this, "되돌리지 못했습니다: " + err, "앞 판으로", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else MessageBox.Show(this, "코어닷프린터를 " + tag + " 으로 되돌렸습니다.\r\n업데이트 방식: 업데이트 안 함\r\n\r\n새 판이 나오면 다시 자동으로 바꾸려면 [자동 업데이트] 로 바꾸세요.", "앞 판으로");
+                    Reload();
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        /// <summary>[로그 내보내기] — 바탕 화면에 zip (비밀은 가림).</summary>
+        void ExportLogs()
+        {
+            if (busy) return;
+            busy = true;
+            info.Text = "로그를 모으는 중…";
+            var t = new Thread(delegate()
+            {
+                string zip = null, err = null;
+                try { zip = LogExport.Export(delegate(string s) { Post(delegate { info.Text = "로그를 모으는 중… " + s; }); }); }
+                catch (Exception e) { err = e.Message; Core.Log("로그 내보내기 실패: " + e); }
+                Post(delegate
+                {
+                    busy = false;
+                    info.Text = err == null ? "바탕 화면에 로그 파일을 만들었습니다" : "로그 내보내기 실패";
+                    if (err != null) { MessageBox.Show(this, "로그를 내보내지 못했습니다: " + err, "로그 내보내기"); return; }
+                    MessageBox.Show(this, "바탕 화면에 만들었습니다:\r\n" + Path.GetFileName(zip) + "\r\n\r\n토큰 · 연결 키 · 비밀번호는 *** 로 가렸습니다.", "로그 내보내기");
+                    UI.Open("explorer.exe", "/select,\"" + zip + "\"");
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         void ClearSpool()

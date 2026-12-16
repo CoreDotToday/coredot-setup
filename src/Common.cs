@@ -331,6 +331,7 @@ namespace CoreDot
             string bak = exe + ".bak";
             if (status != null) status("코어닷프린터를 닫는 중…");
             bool wasRunning = StopApp(15000);
+            var prev = PrinterRollback.BeforeReplace();   // 앞 판 보관 (PrinterExtras.cs)
             if (status != null) status("새 버전으로 바꾸는 중…");
             Exception last = null;
             for (int i = 0; i < 15; i++)
@@ -357,6 +358,7 @@ namespace CoreDot
                 throw new Exception("파일을 바꾸지 못했습니다: " + last.Message);
             }
             WriteState(AppDir, r, r.Sha256 ?? Sha256Of(exe));
+            PrinterRollback.AfterReplace(prev, r.Sha256 ?? Sha256Of(exe));
             Log("코어닷프린터 업데이트 적용: " + r.Tag);
             return wasRunning;
         }

@@ -38,7 +38,7 @@ namespace CoreDot
     /// <summary>순수 로직 (시험: tests) + HKLM 제거 항목 읽기.</summary>
     public static class UninstallLogic
     {
-        public static readonly string[] Actions = { "install", "uninstall", "ensure", "clear-spool" };
+        public static readonly string[] Actions = { "install", "uninstall", "ensure", "clear-spool", "kiosk" };
         static readonly Regex IdRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
         static readonly Regex RidRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$");
 
@@ -91,6 +91,7 @@ namespace CoreDot
                 if (ids.Count == 0) return "지울 항목이 없습니다";
                 foreach (var id in ids) if (id == "manager") return "관리센터는 제어판 › 프로그램에서 지웁니다";
             }
+            if (action == "kiosk") return KioskLogic.ValidateKiosk(ids);   // 정해 둔 id 하나 (Kiosk.cs)
             return null;
         }
 
@@ -448,7 +449,7 @@ namespace CoreDot
             if (say != null) say("코어닷프린터 닫는 중");
             Core.StopApp(15000);
             string exe = Path.Combine(Core.AppDir, Core.ExeName);
-            foreach (var f in new[] { exe, exe + ".bak", exe + ".download", Path.Combine(Core.AppDir, Core.StateName) })
+            foreach (var f in new[] { exe, exe + ".bak", exe + ".download", PrinterRollback.Prev, Path.Combine(Core.AppDir, Core.StateName) })
             {
                 if (!File.Exists(f)) continue;
                 Exception last = null;
