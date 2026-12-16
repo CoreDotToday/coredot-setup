@@ -12,6 +12,7 @@
 //   pending_reboot   true/false                 Windows 재부팅 대기 · 우리 설치가 재부팅을 요구하고 아직 재부팅 안 함
 //   disk_free_gb     12.3                       ProgramData 드라이브 빈 공간 (못 읽으면 -1)
 //   clock_offset_s   0.4 | null                 PC - 기준 시각 (초, 양수 = PC 가 빠름)
+//   clock_source     "ntp" | "http" | null    http = HTTP Date 로만 잼 (±1초 — 5초 아래는 맞음으로 볼 것)
 //   inventory        { id: { name, version, latest, state } }   state: ok | update | missing | error
 //                    (id 는 catalog id · "manager" · "coredotprinter". version 은 깔린 판, 없으면 null)
 //   status.json 의 items[id] 에도 name · version(목표 판) 을 덧붙인다.
@@ -26,7 +27,7 @@ namespace CoreDot
     public static class Summary
     {
         public static readonly string FilePath = Path.Combine(Paths.DataDir, "summary.json");
-        public static readonly string[] Keys = { "manager_version", "checked_at", "check_result", "check_error", "pending_reboot", "disk_free_gb", "clock_offset_s", "inventory" };
+        public static readonly string[] Keys = { "manager_version", "checked_at", "check_result", "check_error", "pending_reboot", "disk_free_gb", "clock_offset_s", "clock_source", "inventory" };
 
         /// <summary>깔린 판 · 최신 판 · 마지막 설치 오류로 항목 상태를 정한다 (테스트용 순수 함수).</summary>
         public static string ItemState(string installed, string latest, string lastError)
@@ -58,9 +59,7 @@ namespace CoreDot
         {
             try
             {
-                string tmp = FilePath + ".tmp";
-                File.WriteAllText(tmp, Core.ToJson(d), Encoding.UTF8);
-                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+                Core.WriteAtomic(FilePath, Core.ToJson(d), Encoding.UTF8);
             }
             catch (Exception e) { Core.Log("요약 쓰기 실패: " + e.Message); }
         }
@@ -98,8 +97,10 @@ namespace CoreDot
             Save(s);
         }
 
-        /// <summary>(SYSTEM) 요약을 새로 만든다. cat 이 null 이면 목록을 받는다.</summary>
-        public static Dictionary<string, object> Refresh(CatalogData cat)
+        public static Dictionary<string, object> Refresh(CatalogData cat) { return Refresh(cat, null); }
+
+        /// <summary>(SYSTEM) 요약을 새로 만든다. cat 이 null 이면 목록을 받는다. clock 이 있으면 (이번에 시계를 맞추며 잰 값) 다시 재지 않는다.</summary>
+        public static Dictionary<string, object> Refresh(CatalogData cat, TimeSync.Reading clock)
         {
             var s = Load();
             var errs = s.ContainsKey("_errors") ? s["_errors"] as Dictionary<string, object> : null;
@@ -134,7 +135,7 @@ namespace CoreDot
                 // 코어닷프린터는 사용자 쪽이 깐다 — 서비스는 깔린 exe 의 해시를 GitHub 최신과 견준다 (같은 번호로 다시 낸 판도 update)
                 string have = null, latest = printer == null ? null : printer.Tag;
                 try { have = Core.InstalledVersion(); } catch { }
-                bool upd = have != null && printer != null && !SafeUpToDate(printer);
+                bool upd = have != null && printer != null && !SafeUpToDate(printer) && !PrinterRollback.Skip(printer, false);   // 되돌린 파일은 건너뜀 (SYSTEM 은 표를 지우지 않는다)
                 if (upd && have == printer.Tag) latest = printer.Tag + " (수정판)";
                 var d = new Dictionary<string, object>();
                 d["name"] = "코어닷프린터";
@@ -151,12 +152,15 @@ namespace CoreDot
             if (catErr != null) s["check_error"] = catErr; else s.Remove("check_error");
             s["pending_reboot"] = PendingReboot(s);
             s["disk_free_gb"] = DiskSpace.FreeGb();
-            double off = TimeSync.Measure();
-            if (double.IsNaN(off)) off = TimeSync.LastOffset();
+            var rd = clock ?? TimeSync.MeasureEx();
+            double off = rd.Offset;
+            bool precise = rd.Ntp;
+            if (double.IsNaN(off)) { off = TimeSync.LastOffset(); precise = TimeSync.LastPrecise(); }
             s["clock_offset_s"] = double.IsNaN(off) ? null : (object)Math.Round(off, 1);
+            s["clock_source"] = double.IsNaN(off) ? null : precise ? "ntp" : "http";   // http = ±1초 (5초 아래는 맞음으로 볼 것)
             s["inventory"] = inv;
             Save(s);
-            Core.Log("요약: " + s["check_result"] + " · 재부팅 " + s["pending_reboot"] + " · 빈 공간 " + s["disk_free_gb"] + "GB · 시계 " + TimeSync.Format(off));
+            Core.Log("요약: " + s["check_result"] + " · 재부팅 " + s["pending_reboot"] + " · 빈 공간 " + s["disk_free_gb"] + "GB · 시계 " + TimeSync.Format(off, precise));
             return s;
         }
 
@@ -165,6 +169,7 @@ namespace CoreDot
         {
             var s = Load();
             s["clock_offset_s"] = double.IsNaN(off) ? null : (object)Math.Round(off, 1);
+            s["clock_source"] = double.IsNaN(off) ? null : TimeSync.LastPrecise() ? "ntp" : "http";
             Save(s);
         }
 

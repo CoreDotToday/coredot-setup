@@ -722,6 +722,7 @@ namespace CoreDot
                 if (!created) { m.WaitOne(TimeSpan.FromMinutes(60)); }
                 try
                 {
+                    summaryDirty = false; runCat = null; statusCat = null; clockRead = null;   // 한 번 돌 때마다 새로
                     // 늦게 온 요청까지 다 처리. requests 는 사용자도 쓰는 폴더 — 연결(정션)로 바뀌었으면 손대지 않는다 (SafePath)
                     for (int round = 0; round < 20 && !handedOff; round++)
                     {
@@ -739,11 +740,19 @@ namespace CoreDot
                         foreach (var f in files) { Handle(f); if (handedOff) break; }
                     }
                     // 하루에 한 번 시계 맞추기 — 요청을 다 처리한 뒤 (설치를 늦추지 않게). 새 판으로 넘겼으면 새 판이 한다
-                    if (!handedOff && TimeSync.Due())
+                    bool touched = false;
+                    if (!handedOff && clockRead == null && TimeSync.Due())
                     {
-                        try { TimeSync.Run(); Summary.SetClockOffset(TimeSync.LastOffset()); RefreshStatusSummary(); }
+                        try { clockRead = TimeSync.Run(); Summary.SetClockOffset(clockRead.Offset); touched = true; }
                         catch (Exception e) { Core.Log("시계 맞추기 실패: " + e.Message); }
                     }
+                    // 요약은 한 번 돌 때 한 번만 (설치 · 지우기 · 'status' 요청이 있었을 때) — 목록 · 시계는 이번에 받은 · 잰 것을 다시 쓴다
+                    if (!handedOff && summaryDirty)
+                    {
+                        try { Summary.Refresh(runCat, clockRead); touched = true; }
+                        catch (Exception e) { Core.Log("요약 새로 고침 실패: " + e.Message); }
+                    }
+                    if (touched) RefreshStatusSummary();
                 }
                 finally { try { m.ReleaseMutex(); } catch { } }
             }
@@ -756,6 +765,7 @@ namespace CoreDot
 
         static void Handle(string file)
         {
+            statusCat = null;   // 앞 요청이 쓴 목록을 이 요청의 이름 붙이기에 쓰지 않게
             string rid = Path.GetFileNameWithoutExtension(file);
             if (!UninstallLogic.ValidRequestId(rid))
             {
@@ -790,20 +800,22 @@ namespace CoreDot
 
             // 시계 맞추기 · 요약 새로 고침 — 동작 이름만 받는다 (ids 는 비어 있어야). status.json 의 요청 칸(request · done · items)은
             // 건드리지 않는다: 관리센터 창이 기다리는 다른 요청의 '끝' 을 덮어쓰지 않게 요약 필드만 고쳐 쓴다.
+            // 사용자 쪽에서 몇 번이고 부를 수 있으므로 10분에 한 번만 (넘치는 것은 버린다 — 파일은 이미 지웠다)
             if (action == "timesync" || action == "status")
             {
                 string why = UninstallLogic.ValidateRequest(action, ids);
                 if (why != null) { Core.Log("요청 거부 " + rid + ": " + why); return; }
+                if (!RequestGate.TryPass(action, DateTime.UtcNow)) { Core.Log("요청 " + rid + " " + action + " 건너뜀 (10분 안에 이미 함)"); return; }
                 try
                 {
-                    if (action == "timesync") { TimeSync.Run(); Summary.SetClockOffset(TimeSync.LastOffset()); }
-                    else Summary.Refresh(null);
+                    if (action == "timesync") { clockRead = TimeSync.Run(); Summary.SetClockOffset(clockRead.Offset); RefreshStatusSummary(); }
+                    else summaryDirty = true;   // 이번에 다 돈 뒤 한 번 (Run)
                 }
                 catch (Exception e) { Core.Log(action + " 실패: " + e); }
-                RefreshStatusSummary();
                 Core.Log("==== 요청 " + rid + " 끝");
                 return;
             }
+            bool local = action == "kiosk" || action == "clear-spool";   // 인터넷 · 목록이 필요 없는 일 — 요약도 새로 하지 않는다
 
             var status = new Dictionary<string, object>();
             var items = new Dictionary<string, object>();
@@ -823,7 +835,7 @@ namespace CoreDot
                 // 사용자 쪽에서 온 것은 action 과 id 뿐 — 아는 action · id 모양이 아니면 아무것도 하지 않는다
                 string bad = UninstallLogic.ValidateRequest(action, ids);
                 if (bad != null) { Core.Log("요청 거부 " + rid + ": " + bad); throw new Exception(bad); }
-                Summary.MarkRunning();
+                if (!local) Summary.MarkRunning();
                 if (action == "clear-spool")
                 {
                     Engine.ClearSpooler();
@@ -886,18 +898,21 @@ namespace CoreDot
             }
             status["done"] = true;
             WriteStatus(status);
-            // 끝난 뒤 요약을 새로 (창은 이미 '끝' 을 봤다 — 요약 필드만 덧붙여 다시 쓴다)
-            try
+            // 결과만 적어 두고 요약은 이번에 다 돈 뒤 한 번 (Run — 창은 이미 '끝' 을 봤다)
+            if (!local)
             {
-                lock (statusLock) Summary.RecordResults(items, status["reboot"] is bool && (bool)status["reboot"]);
-                Summary.Refresh(statusCat);
-                WriteStatus(status);
+                try { lock (statusLock) Summary.RecordResults(items, status["reboot"] is bool && (bool)status["reboot"]); }
+                catch (Exception e) { Core.Log("결과 기록 실패: " + e.Message); }
+                summaryDirty = true;
+                if (statusCat != null) runCat = statusCat;
             }
-            catch (Exception e) { Core.Log("요약 새로 고침 실패: " + e.Message); }
             Core.Log("==== 요청 " + rid + " 끝");
         }
 
-        static CatalogData statusCat;   // 지금 요청이 쓴 목록 — status.json 의 items 에 이름 · 판을 덧붙일 때
+        static CatalogData statusCat;   // 지금 요청이 쓴 목록 — status.json 의 items 에 이름 · 판을 덧붙일 때 (요청마다 새로)
+        static CatalogData runCat;      // 이번에 받은 목록 — 끝에 요약을 만들 때 다시 받지 않게
+        static bool summaryDirty;       // 이번에 요약을 새로 해야 하나
+        static TimeSync.Reading clockRead;   // 이번에 잰 시계 (맞췄으면)
 
         /// <summary>status.json 을 (SYSTEM 이 쓴 그대로) 읽어 요약 필드만 새로 덧붙여 다시 쓴다. 없으면 빈 상태로 만든다.</summary>
         static void RefreshStatusSummary()
@@ -984,13 +999,51 @@ namespace CoreDot
                 {
                     AddNames(status);
                     Summary.MergeInto(status);
-                    string tmp = Paths.Status + ".tmp";
-                    File.WriteAllText(tmp, Core.ToJson(status), Encoding.UTF8);
-                    if (File.Exists(Paths.Status)) File.Replace(tmp, Paths.Status, null);
-                    else File.Move(tmp, Paths.Status);
+                    Core.WriteAtomic(Paths.Status, Core.ToJson(status), Encoding.UTF8);
                 }
                 catch (Exception e) { Core.Log("상태 쓰기 실패: " + e.Message); }
             }
+        }
+    }
+
+    /// <summary>(SYSTEM) 사용자 쪽에서 부르는 동작(timesync · status)을 10분에 한 번만 — 마지막 시각을 ProgramData\CoreDot\request-times.txt 에.</summary>
+    public static class RequestGate
+    {
+        public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
+        static string File_ { get { return Path.Combine(Paths.DataDir, "request-times.txt"); } }
+
+        /// <summary>지나갈 수 있나 — 마지막이 없거나 10분이 지났거나, 기록이 미래(시계가 뒤로 감)면.</summary>
+        public static bool Allowed(DateTime? last, DateTime nowUtc)
+        {
+            if (last == null) return true;
+            var d = nowUtc - last.Value;
+            return d >= Every || d < TimeSpan.FromMinutes(-5);
+        }
+
+        /// <summary>지나갈 수 있으면 지금 시각을 적고 true.</summary>
+        public static bool TryPass(string action, DateTime nowUtc)
+        {
+            var d = new Dictionary<string, string>();
+            try
+            {
+                if (File.Exists(File_))
+                    foreach (var line in File.ReadAllLines(File_))
+                    {
+                        int i = line.IndexOf('=');
+                        if (i > 0) d[line.Substring(0, i)] = line.Substring(i + 1);
+                    }
+            }
+            catch { }
+            string v;
+            DateTime t;
+            DateTime? last = d.TryGetValue(action, out v) && DateTime.TryParse(v, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out t) ? t : (DateTime?)null;
+            if (!Allowed(last, nowUtc)) return false;
+            d[action] = nowUtc.ToString("o");
+            var sb = new StringBuilder();
+            foreach (var kv in d) sb.Append(kv.Key + "=" + kv.Value + "\r\n");
+            try { Core.WriteAtomic(File_, sb.ToString(), Encoding.UTF8); } catch (Exception e) { Core.Log("요청 시각 기록 실패: " + e.Message); }
+            return true;
         }
     }
 

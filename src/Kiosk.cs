@@ -126,7 +126,8 @@ namespace CoreDot
         public const int ActiveStart = 6, ActiveEnd = 0;   // 6시 ~ 24시 (18시간 — 윈도우가 받는 가장 긴 사용 시간)
 
         /// <summary>행사 중 재시작 막기: 로그인해 있으면 자동 재시작 안 함(정책, Pro 이상) + 사용 시간 6~24시
-        /// (정책 — Pro 이상, 설정 앱 값 — Home 도).</summary>
+        /// (정책 — Pro 이상, 설정 앱 값 — Home 도) + '사용 시간 자동 조정' 끔 (켜져 있으면 윈도우가 사용 시간을 제멋대로 바꾼다).
+        /// AUOptions 는 건드리지 않는다 — 4(예약 설치)로 두면 오히려 정해진 시각에 설치 · 재시작을 강제한다.</summary>
         public static List<RegOp> WuSetOps()
         {
             return new List<RegOp>
@@ -135,29 +136,54 @@ namespace CoreDot
                 new RegOp("HKLM", PolicyWU, "SetActiveHours", 1),
                 new RegOp("HKLM", PolicyWU, "ActiveHoursStart", ActiveStart),
                 new RegOp("HKLM", PolicyWU, "ActiveHoursEnd", ActiveEnd),
+                new RegOp("HKLM", UxSettings, "SmartActiveHoursState", 0),
                 new RegOp("HKLM", UxSettings, "ActiveHoursStart", ActiveStart),
                 new RegOp("HKLM", UxSettings, "ActiveHoursEnd", ActiveEnd),
             };
         }
 
+        /// <summary>PauseUpdatesStartTime 은 Windows 11 설정 앱이 쓰는 값 (10 은 Feature/Quality 쪽).</summary>
         public static readonly string[] PauseNames =
         {
-            "PauseUpdatesExpiryTime", "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime",
+            "PauseUpdatesExpiryTime", "PauseUpdatesStartTime", "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime",
             "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime"
         };
 
-        /// <summary>업데이트 멈추기 — 설정 앱의 [업데이트 일시 중지] 가 적는 값과 같다 (Home · Pro 모두, 최대 5주).</summary>
-        public static List<RegOp> WuPauseOps(DateTime nowUtc, int days)
+        public const int PauseDays = 7, PauseEveryDays = 7, PauseMaxDays = 35;
+
+        /// <summary>업데이트 멈추기 — 설정 앱의 [업데이트 일시 중지] 가 적는 값과 같다 (Home · Pro 모두, 최대 5주).
+        /// 이미 멈춰 있으면 시작 시각(startUtc)은 처음 멈춘 때 그대로 둔다 (윈도우가 그때부터 35일을 센다).</summary>
+        public static List<RegOp> WuPauseOps(DateTime nowUtc, int days, DateTime? startUtc = null)
         {
-            string start = Iso(nowUtc), end = Iso(nowUtc.AddDays(days));
+            string start = Iso(startUtc ?? nowUtc), end = Iso(nowUtc.AddDays(days));
             return new List<RegOp>
             {
                 new RegOp("HKLM", UxSettings, "PauseUpdatesExpiryTime", end),
+                new RegOp("HKLM", UxSettings, "PauseUpdatesStartTime", start),
                 new RegOp("HKLM", UxSettings, "PauseFeatureUpdatesStartTime", start),
                 new RegOp("HKLM", UxSettings, "PauseFeatureUpdatesEndTime", end),
                 new RegOp("HKLM", UxSettings, "PauseQualityUpdatesStartTime", start),
                 new RegOp("HKLM", UxSettings, "PauseQualityUpdatesEndTime", end),
             };
+        }
+
+        public static DateTime? ParseIso(object v)
+        {
+            var s = v as string;
+            DateTime t;
+            if (string.IsNullOrEmpty(s) || !DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return null;
+            return t;
+        }
+
+        /// <summary>7일 멈추기를 해도 되나 — 7일에 한 번만, 이어서 멈춘 기간이 35일을 넘으면 안 됨. 안 되면 이유, 되면 null.
+        /// lastSet = 우리가 마지막으로 멈춘 때, pausedSince = 지금 멈춰 있으면 멈추기 시작한 때 (아니면 null).</summary>
+        public static string PauseRefusal(DateTime? lastSet, DateTime? pausedSince, DateTime nowUtc)
+        {
+            if (lastSet != null && lastSet.Value <= nowUtc.AddHours(1) && nowUtc - lastSet.Value < TimeSpan.FromDays(PauseEveryDays))
+                return "업데이트 멈추기는 " + PauseEveryDays + "일에 한 번만 할 수 있습니다 (다음: " + lastSet.Value.AddDays(PauseEveryDays).ToLocalTime().ToString("M월 d일 HH:mm") + " 부터)";
+            if (pausedSince != null && pausedSince.Value <= nowUtc && (nowUtc.AddDays(PauseDays) - pausedSince.Value) > TimeSpan.FromDays(PauseMaxDays))
+                return "업데이트를 " + PauseMaxDays + "일 넘게 이어서 멈출 수 없습니다 (" + pausedSince.Value.ToLocalTime().ToString("M월 d일") + " 부터 멈춰 있음). 업데이트를 한 번 받은 뒤 다시 하세요.";
+            return null;
         }
 
         public static List<RegOp> WuPauseClearOps()
@@ -204,6 +230,7 @@ namespace CoreDot
             };
         }
 
+        /// <summary>적어 둔 것이 없을 때의 끄기.</summary>
         public static List<RegOp> AutoLogonUndoOps()
         {
             return new List<RegOp>
@@ -213,6 +240,62 @@ namespace CoreDot
                 new RegOp("HKLM", Winlogon, "AutoLogonCount", null),
             };
         }
+
+        /// <summary>켜기 전에 적어 두는 칸 — 평문 DefaultPassword 는 적어 두지 않는다 (비밀번호를 파일에 남기지 않게. 끌 때는 늘 지운다).</summary>
+        public static List<RegOp> AutoLogonBackupOps()
+        {
+            return new List<RegOp>
+            {
+                new RegOp("HKLM", Winlogon, "AutoAdminLogon", null),
+                new RegOp("HKLM", Winlogon, "DefaultUserName", null),
+                new RegOp("HKLM", Winlogon, "DefaultDomainName", null),
+                new RegOp("HKLM", Winlogon, "AutoLogonCount", null),
+                PasswordLessOp(null),
+            };
+        }
+
+        /// <summary>되돌리기: 적어 둔 값으로 (DefaultPassword 는 지움). 켜기 전에도 AutoAdminLogon 이 "1" 이었으면 그 비밀번호는 이미
+        /// 우리가 덮어썼고 LSA 에서도 지우므로 "0" 으로 — 비밀번호 없이 켜 두면 로그인 화면에서 멈춘다.
+        /// Windows Hello 전용 로그인(PasswordLess)은 우리가 끈 경우(pwlessChanged)에만 되돌린다.</summary>
+        public static List<RegOp> AutoLogonRestoreOps(List<RegOp> saved, bool pwlessChanged)
+        {
+            var l = new List<RegOp>();
+            bool sawAuto = false;
+            foreach (var o in saved)
+            {
+                if (o.Key == PasswordLessKey) { if (pwlessChanged) l.Add(o); continue; }
+                if (o.Name == "AutoAdminLogon")
+                {
+                    sawAuto = true;
+                    l.Add(new RegOp(o.Hive, o.Key, o.Name, Same("1", o.Value) ? "0" : o.Value));
+                    continue;
+                }
+                l.Add(o);
+            }
+            if (!sawAuto) l.Insert(0, new RegOp("HKLM", Winlogon, "AutoAdminLogon", "0"));
+            l.Insert(0, new RegOp("HKLM", Winlogon, "DefaultPassword", null));
+            // 끄는 표시를 먼저 (이름 · 도메인을 바꾸는 사이에 다시 시작해도 다른 계정으로 들어가지 않게)
+            l.Sort(delegate(RegOp a, RegOp b) { return Rank(a).CompareTo(Rank(b)); });
+            return l;
+        }
+
+        static int Rank(RegOp o) { return o.Name == "AutoAdminLogon" ? 0 : o.Name == "DefaultPassword" ? 1 : 2; }
+
+        /// <summary>켤 때 Winlogon 쓰는 순서: 이름 · 도메인 · 옛 평문 지우기를 먼저, AutoAdminLogon="1" 은 맨 끝 (LSA 에 넣은 뒤).</summary>
+        public static List<RegOp> AutoLogonSetOrdered(string user, string domain, bool pwlessOff)
+        {
+            var l = new List<RegOp>();
+            RegOp auto = null;
+            foreach (var o in AutoLogonSetOps(user, domain)) { if (o.Name == "AutoAdminLogon") auto = o; else l.Add(o); }
+            if (pwlessOff) l.Add(PasswordLessOp(0));
+            l.Add(auto);
+            return l;
+        }
+
+        // Windows 11 '보안을 높이려면 이 장치에서 Microsoft 계정에 Windows Hello 로그인만 허용' — 켜져 있으면(2) 자동 로그인이 무시된다
+        public const string PasswordLessKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device";
+        public static RegOp PasswordLessOp(object v) { return new RegOp("HKLM", PasswordLessKey, "DevicePasswordLessBuildVersion", v); }
+        public static bool PasswordLessOn(object v) { return v != null && Same(2, v); }
 
         /// <summary>윈도우 사용자 이름 검사 — 비었거나 이상한 글자면 이유.</summary>
         public static string CheckUserName(string user)
@@ -288,6 +371,16 @@ namespace CoreDot
                 else if (kind == "sz" && v != null) op.Value = v.ToString();
                 l.Add(op);
             }
+            return l;
+        }
+
+        /// <summary>되돌릴 계획: 적어 둔 값 + 적어 둔 것에 없는 칸(옛 판이 적은 기록에는 새로 넣은 칸이 없다)은 지움(= 윈도우 기본).</summary>
+        public static List<RegOp> RestorePlan(List<RegOp> saved, List<RegOp> setOps)
+        {
+            var l = new List<RegOp>();
+            var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (saved != null) foreach (var o in saved) { l.Add(o); have.Add(o.Id); }
+            foreach (var o in setOps) if (!have.Contains(o.Id)) l.Add(new RegOp(o.Hive, o.Key, o.Name, null));
             return l;
         }
 
@@ -601,9 +694,7 @@ namespace CoreDot
 
         static void SaveBackup(Dictionary<string, object> d)
         {
-            string tmp = BackupFile + ".tmp";
-            File.WriteAllText(tmp, Core.ToJson(d), Encoding.UTF8);
-            if (File.Exists(BackupFile)) File.Replace(tmp, BackupFile, null); else File.Move(tmp, BackupFile);
+            Core.WriteAtomic(BackupFile, Core.ToJson(d), Encoding.UTF8);
         }
 
         /// <summary>정해 둔 동작 하나 (KioskLogic.SystemOps). 끝나면 알릴 말, 실패하면 예외.</summary>
@@ -643,15 +734,79 @@ namespace CoreDot
                 }
                 case "wu.set": SetRegs(bk, "wu", KioskLogic.WuSetOps()); return "업데이트 재시작을 막았습니다 (6시 ~ 24시)";
                 case "wu.undo": UndoRegs(bk, "wu", KioskLogic.WuSetOps()); return "업데이트 설정을 되돌렸습니다";
-                case "wupause.set": SetRegs(bk, "wupause", KioskLogic.WuPauseOps(DateTime.UtcNow, 7)); return "업데이트를 7일 멈췄습니다";
-                case "wupause.undo": UndoRegs(bk, "wupause", KioskLogic.WuPauseClearOps()); return "업데이트 멈춤을 풀었습니다";
+                case "wupause.set":
+                {
+                    // 사용자 쪽에서 몇 번이고 부를 수 있으므로 서비스가 직접 막는다: 7일에 한 번 · 이어서 35일까지
+                    var now = DateTime.UtcNow;
+                    var ux = KioskLogic.UxSettings;
+                    DateTime? until = KioskLogic.PausedUntil(KioskReg.Read(new RegOp("HKLM", ux, "PauseUpdatesExpiryTime", null)), now), since = null;
+                    if (until != null)
+                        foreach (var n in new[] { "PauseUpdatesStartTime", "PauseQualityUpdatesStartTime", "PauseFeatureUpdatesStartTime" })
+                        {
+                            var t = KioskLogic.ParseIso(KioskReg.Read(new RegOp("HKLM", ux, n, null)));
+                            if (t != null && (since == null || t < since)) since = t;
+                        }
+                    string why = KioskLogic.PauseRefusal(KioskLogic.ParseIso(bk.ContainsKey("wupause_at") ? bk["wupause_at"] : null), since, now);
+                    if (why != null) throw new Exception(why);
+                    var ops = KioskLogic.WuPauseOps(now, KioskLogic.PauseDays, since);
+                    if (!bk.ContainsKey("wupause")) bk["wupause"] = KioskLogic.ToJson(KioskLogic.Snapshot(ops, KioskReg.Read));
+                    bk["wupause_at"] = KioskLogic.Iso(now);
+                    SaveBackup(bk);
+                    KioskReg.WriteAll(ops);
+                    return "업데이트를 " + KioskLogic.PauseDays + "일 멈췄습니다";
+                }
+                case "wupause.undo": UndoRegs(bk, "wupause", KioskLogic.WuPauseClearOps()); return "업데이트 멈춤을 풀었습니다";   // wupause_at 은 남긴다 (7일 세기)
                 case "autologon.undo":
-                    KioskReg.WriteAll(KioskLogic.AutoLogonUndoOps());
+                {
+                    var saved = bk.ContainsKey("autologon") ? KioskLogic.FromJson(bk["autologon"], KioskLogic.AutoLogonBackupOps()) : null;
+                    bool pwless = bk.ContainsKey("autologon_pwless") && bk["autologon_pwless"] is bool && (bool)bk["autologon_pwless"];
+                    KioskReg.WriteAll(saved != null && saved.Count > 0 ? KioskLogic.AutoLogonRestoreOps(saved, pwless) : KioskLogic.AutoLogonUndoOps());
                     Lsa.Store("DefaultPassword", null);
-                    return "자동 로그인을 껐습니다 (저장한 비밀번호도 지움)";
+                    bk.Remove("autologon"); bk.Remove("autologon_pwless"); SaveBackup(bk);
+                    return "자동 로그인을 껐습니다 (저장한 비밀번호도 지움" + (saved != null && saved.Count > 0 ? " · 켜기 전 계정 설정으로 되돌림" : "") + ")";
+                }
             }
             throw new Exception("모르는 키오스크 설정: " + op);
         }
+
+        /// <summary>(관리자 — --autologon 창) 자동 로그인 켜기. 순서: 전 값 적어 두기 → LSA 에 비밀번호 → Winlogon (AutoAdminLogon 은 맨 끝).
+        /// Winlogon 쓰다 실패하면 적어 둔 값으로 되돌린다. pwlessOff = Windows Hello 전용 로그인도 끈다 (되돌리기에 포함).</summary>
+        public static void AutoLogonEnable(string user, string domain, string password, bool pwlessOff)
+        {
+            var bk = LoadBackup();
+            var backupOps = KioskLogic.AutoLogonBackupOps();
+            var before = KioskLogic.Snapshot(backupOps, KioskReg.Read);
+            if (!bk.ContainsKey("autologon")) bk["autologon"] = KioskLogic.ToJson(before);   // 이미 켠 적이 있으면 처음 값 그대로
+            if (pwlessOff && KioskLogic.PasswordLessOn(KioskReg.Read(KioskLogic.PasswordLessOp(null)))) bk["autologon_pwless"] = true;
+            SaveBackup(bk);
+
+            Lsa.Store("DefaultPassword", password);   // 실패하면 여기서 예외 — Winlogon 은 아직 그대로
+            var done = new List<RegOp>();
+            try
+            {
+                foreach (var o in KioskLogic.AutoLogonSetOrdered(user, domain, pwlessOff)) { KioskReg.Write(o); done.Add(o); }
+            }
+            catch (Exception e)
+            {
+                Core.Log("자동 로그인 Winlogon 쓰기 실패 — 되돌림: " + e.Message);
+                try
+                {
+                    bool wasOn = false;
+                    foreach (var o in before) if (o.Name == "AutoAdminLogon" && KioskLogic.Same("1", o.Value)) wasOn = true;
+                    var back = new List<RegOp>();
+                    foreach (var o in before) if (o.Key != KioskLogic.PasswordLessKey || pwlessOff) back.Add(o);
+                    back.Sort(delegate(RegOp a, RegOp b) { return (a.Name == "AutoAdminLogon" ? 0 : 1).CompareTo(b.Name == "AutoAdminLogon" ? 0 : 1); });
+                    KioskReg.WriteAll(back);
+                    if (!wasOn) Lsa.Store("DefaultPassword", null);   // 원래 꺼져 있었으면 넣은 비밀번호도 지운다
+                    bk.Remove("autologon"); bk.Remove("autologon_pwless"); SaveBackup(bk);
+                }
+                catch (Exception e2) { Core.Log("  되돌리기도 실패: " + e2.Message); }
+                throw;
+            }
+        }
+
+        /// <summary>Windows Hello 전용 로그인이 켜져 있나 (켜져 있으면 자동 로그인이 무시된다).</summary>
+        public static bool PasswordLessOn() { return KioskLogic.PasswordLessOn(KioskReg.Read(KioskLogic.PasswordLessOp(null))); }
 
         static void SetRegs(Dictionary<string, object> bk, string name, List<RegOp> ops)
         {
@@ -662,12 +817,7 @@ namespace CoreDot
         static void UndoRegs(Dictionary<string, object> bk, string name, List<RegOp> setOps)
         {
             // 적어 둔 것이 있으면 그대로, 없으면 우리가 넣는 칸을 지운다 (= 윈도우 기본)
-            var back = bk.ContainsKey(name) ? KioskLogic.FromJson(bk[name], setOps) : null;
-            if (back == null || back.Count == 0)
-            {
-                back = new List<RegOp>();
-                foreach (var o in setOps) back.Add(new RegOp(o.Hive, o.Key, o.Name, null));
-            }
+            var back = KioskLogic.RestorePlan(bk.ContainsKey(name) ? KioskLogic.FromJson(bk[name], setOps) : null, setOps);
             KioskReg.WriteAll(back);
             bk.Remove(name); SaveBackup(bk);
         }
@@ -708,7 +858,7 @@ namespace CoreDot
             public bool? Power; public string PowerText;
             public bool Wu; public DateTime? PausedUntil;
             public bool Notify;
-            public bool AutoLogon; public string AutoUser; public bool PlainPassword;
+            public bool AutoLogon; public string AutoUser; public bool PlainPassword, PasswordLess;
         }
 
         /// <summary>지금 상태 — 사용자 권한으로 읽을 수 있는 것만 (HKLM 은 읽기만).</summary>
@@ -724,6 +874,7 @@ namespace CoreDot
             var usr = KioskReg.Read(new RegOp("HKLM", KioskLogic.Winlogon, "DefaultUserName", null)) as string;
             s.AutoUser = string.IsNullOrEmpty(usr) ? null : (string.IsNullOrEmpty(dom) || string.Equals(dom, Environment.MachineName, StringComparison.OrdinalIgnoreCase) ? usr : dom + "\\" + usr);
             s.PlainPassword = KioskReg.Read(new RegOp("HKLM", KioskLogic.Winlogon, "DefaultPassword", null)) != null;
+            s.PasswordLess = KioskSystem.PasswordLessOn();
             return s;
         }
 
@@ -733,7 +884,7 @@ namespace CoreDot
             sb.AppendLine("절전 · 화면 꺼짐 끔: " + (s.Power == true ? "적용됨" : s.Power == false ? "안 함" : "모름") + (s.PowerText != null ? " (" + s.PowerText + ")" : ""));
             sb.AppendLine("업데이트 재시작 막기: " + (s.Wu ? "적용됨" : "안 함") + (s.PausedUntil != null ? " · 업데이트 멈춤 ~" + s.PausedUntil.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm") : ""));
             sb.AppendLine("알림 끄기 (이 사용자): " + (s.Notify ? "적용됨" : "안 함"));
-            sb.AppendLine("자동 로그인: " + (s.AutoLogon ? "켜짐 · " + s.AutoUser : "꺼짐") + (s.PlainPassword ? " · 레지스트리에 평문 비밀번호 있음" : ""));
+            sb.AppendLine("자동 로그인: " + (s.AutoLogon ? "켜짐 · " + s.AutoUser : "꺼짐") + (s.PlainPassword ? " · 레지스트리에 평문 비밀번호 있음" : "") + (s.PasswordLess ? " · Windows Hello 전용 로그인 켜짐" : ""));
             return sb.ToString();
         }
     }

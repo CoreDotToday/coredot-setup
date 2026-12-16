@@ -1,8 +1,10 @@
-// 코어닷프린터 앞 판으로 되돌리기 · 중앙 주소 설정 · 로그 내보내기 · PC 정보 (모두 사용자 권한 — 관리센터 창 · 자동 확인)
+// 코어닷프린터 이전 버전으로 되돌리기 · 중앙 주소 설정 · 로그 내보내기 · PC 정보 (모두 사용자 권한 — 관리센터 창 · 자동 확인)
 //
-// 앞 판: 업데이트할 때마다 바꾸기 전 exe 를 C:\CoreDotPrinter\CoreDotPrinter.prev.exe 로 두고, 그 판 · SHA256 을 version.txt 의
-//        prev_tag · prev_sha256 에 적는다. [앞 판으로] 는 SHA256 이 맞을 때만 바꾸고, 그 뒤 업데이트 방식을 '업데이트 안 함' 으로
-//        둔다 (아니면 다음 확인 때 다시 최신으로 바뀐다). 자동 업데이트 뒤 60초 안에 앱이 꺼지면 저절로 되돌린다.
+// 이전 버전: 업데이트할 때마다 바꾸기 전 exe 를 C:\CoreDotPrinter\CoreDotPrinter.prev.exe 로 두고, 그 판 · SHA256 을 version.txt 의
+//        prev_tag · prev_sha256 에 적는다. [이전 버전으로] 는 SHA256 이 맞을 때만 바꾸고, 되돌린 (문제 있는) 판의 SHA256 을
+//        version.txt 의 rolled_back_sha256 에 적는다. 업데이트 방식은 그대로 둔다 — 확인 · 관리센터는 최신 릴리스 파일의 SHA256 이
+//        그것과 같을 때만 건너뛰고, 다른 파일(고친 판)이 나오면 그 표를 지우고 평소처럼 업데이트한다 (Skip).
+//        자동 업데이트 뒤 60초 안에 앱이 꺼지면 저절로 되돌린다.
 // 중앙 주소: 코어닷프린터 설정(%LOCALAPPDATA%\CoreDotPrinter\config.json — 못 쓰는 PC 는 exe 옆)의 맨 윗단 "central_url" 한 칸만
 //        고친다 (나머지 글자는 그대로). 켜져 있으면 닫고 저장한 뒤 다시 켠다 — 켜 둔 채 고치면 앱이 저장할 때 덮어쓴다.
 using System;
@@ -26,7 +28,7 @@ namespace CoreDot
 
         public class Before { public string Tag, Sha, OldPrevTag, OldPrevSha; }
 
-        /// <summary>바꾸기 바로 전에 — 지금 exe 의 판 · 해시와 이미 적힌 앞 판.</summary>
+        /// <summary>바꾸기 바로 전에 — 지금 exe 의 판 · 해시와 이미 적힌 이전 버전.</summary>
         public static Before BeforeReplace()
         {
             try
@@ -40,11 +42,11 @@ namespace CoreDot
                 st.TryGetValue("prev_sha256", out b.OldPrevSha);
                 return b;
             }
-            catch (Exception e) { Core.Log("앞 판 기록 준비 실패: " + e.Message); return null; }
+            catch (Exception e) { Core.Log("이전 버전 기록 준비 실패: " + e.Message); return null; }
         }
 
         /// <summary>바꾸고 version.txt 를 새로 쓴 뒤 — 옛 exe(.bak)를 prev.exe 로 두고 그 판을 적는다. 같은 판을 다시 깐 것이면
-        /// 전에 적힌 앞 판을 그대로 이어 적는다.</summary>
+        /// 전에 적힌 이전 버전을 그대로 이어 적는다.</summary>
         public static void AfterReplace(Before b, string newSha)
         {
             if (b == null) return;
@@ -54,18 +56,18 @@ namespace CoreDot
                 if (!string.Equals(b.Sha, newSha, StringComparison.OrdinalIgnoreCase))
                 {
                     string bak = Exe + ".bak";
-                    if (!File.Exists(bak) || Core.Sha256Of(bak) != b.Sha) { Core.Log("앞 판 보관 건너뜀: .bak 이 옛 exe 와 다름"); return; }
+                    if (!File.Exists(bak) || Core.Sha256Of(bak) != b.Sha) { Core.Log("이전 버전 보관 건너뜀: .bak 이 옛 exe 와 다름"); return; }
                     File.Copy(bak, Prev, true);
                     tag = b.Tag; sha = b.Sha;
-                    Core.Log("앞 판 보관: " + PrevName + " (" + tag + ")");
+                    Core.Log("이전 버전 보관: " + PrevName + " (" + tag + ")");
                 }
                 if (string.IsNullOrEmpty(sha) || !File.Exists(Prev)) return;
                 File.AppendAllText(Path.Combine(Core.AppDir, Core.StateName), "prev_tag=" + tag + "\r\nprev_sha256=" + sha + "\r\n", Encoding.UTF8);
             }
-            catch (Exception e) { Core.Log("앞 판 보관 실패: " + e.Message); }
+            catch (Exception e) { Core.Log("이전 버전 보관 실패: " + e.Message); }
         }
 
-        /// <summary>되돌릴 앞 판 (판 이름). 없으면 null.</summary>
+        /// <summary>되돌릴 이전 버전 (판 이름). 없으면 null.</summary>
         public static string PrevTag()
         {
             try
@@ -75,7 +77,7 @@ namespace CoreDot
                 string tag, sha, cur;
                 if (!st.TryGetValue("prev_sha256", out sha) || string.IsNullOrEmpty(sha)) return null;
                 if (st.TryGetValue("sha256", out cur) && string.Equals(cur, sha, StringComparison.OrdinalIgnoreCase)) return null;
-                return st.TryGetValue("prev_tag", out tag) && !string.IsNullOrEmpty(tag) ? tag : "앞 판";
+                return st.TryGetValue("prev_tag", out tag) && !string.IsNullOrEmpty(tag) ? tag : "이전 버전";
             }
             catch { return null; }
         }
@@ -94,16 +96,53 @@ namespace CoreDot
             return l.Count;
         }
 
-        /// <summary>앞 판으로: 해시 확인 → 닫기 → 바꾸기 → version.txt → prev 지움 → (켜져 있었으면 · start) 다시 켜기 → '업데이트 안 함'.</summary>
+        /// <summary>최신 릴리스를 건너뛸까: "skip" = 되돌린 그 파일 (SHA256 같음), "clear" = 다른 파일이 나왔으니 표를 지울 때, null = 할 것 없음.
+        /// 릴리스에 SHA256 이 없으면 판 이름(tag)이 되돌린 판과 같을 때만 건너뛴다.</summary>
+        public static string Decide(string rolledBackSha, string rolledBackFrom, string latestSha, string latestTag)
+        {
+            if (string.IsNullOrEmpty(rolledBackSha)) return null;
+            if (string.IsNullOrEmpty(latestSha)) return !string.IsNullOrEmpty(rolledBackFrom) && rolledBackFrom == latestTag ? "skip" : null;
+            return string.Equals(rolledBackSha, latestSha, StringComparison.OrdinalIgnoreCase) ? "skip" : "clear";
+        }
+
+        /// <summary>(사용자 쪽 — 확인 · 관리센터) 최신 r 을 건너뛸까. 다른 파일이 나왔으면 version.txt 의 되돌림 표를 지우고 false.</summary>
+        public static bool Skip(ReleaseInfo r, bool mayClear)
+        {
+            if (r == null) return false;
+            var st = Core.ReadState(Core.AppDir);
+            string sha, from;
+            st.TryGetValue("rolled_back_sha256", out sha);
+            st.TryGetValue("rolled_back_from", out from);
+            string d = Decide(sha, from, r.Sha256, r.Tag);
+            if (d == "skip") return true;
+            if (d == "clear" && mayClear)
+            {
+                try
+                {
+                    string file = Path.Combine(Core.AppDir, Core.StateName);
+                    var keep = new StringBuilder();
+                    foreach (var line in File.ReadAllLines(file, Encoding.UTF8))
+                        if (!line.StartsWith("rolled_back", StringComparison.Ordinal)) keep.AppendLine(line);
+                    Core.WriteAtomic(file, keep.ToString(), Encoding.UTF8);
+                    Core.Log("코어닷프린터 새 파일 " + r.Tag + " — 되돌림 표를 지우고 평소처럼 업데이트");
+                }
+                catch (Exception e) { Core.Log("되돌림 표 지우기 실패: " + e.Message); }
+            }
+            return false;
+        }
+
+        /// <summary>이전 버전으로: 해시 확인 → 닫기 → 바꾸기 → version.txt (rolled_back_sha256 = 되돌린 판) → prev 지움 → (켜져 있었으면 · start) 다시 켜기.
+        /// 업데이트 방식은 바꾸지 않는다.</summary>
         public static string Rollback(Action<string> say, string reason, bool start)
         {
             var st = Core.ReadState(Core.AppDir);
             string prevTag, prevSha, curTag;
-            if (!File.Exists(Prev) || !st.TryGetValue("prev_sha256", out prevSha) || string.IsNullOrEmpty(prevSha)) throw new Exception("되돌릴 앞 판이 없습니다");
+            if (!File.Exists(Prev) || !st.TryGetValue("prev_sha256", out prevSha) || string.IsNullOrEmpty(prevSha)) throw new Exception("되돌릴 이전 버전이 없습니다");
             st.TryGetValue("prev_tag", out prevTag);
             st.TryGetValue("tag", out curTag);
-            if (say != null) say("앞 판 확인 중…");
-            if (!string.Equals(Core.Sha256Of(Prev), prevSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("앞 판 파일이 바뀌었거나 손상되어 되돌리지 않습니다");
+            if (say != null) say("이전 버전 확인 중…");
+            if (!string.Equals(Core.Sha256Of(Prev), prevSha, StringComparison.OrdinalIgnoreCase)) throw new Exception("이전 버전 파일이 바뀌었거나 손상되어 되돌리지 않습니다");
+            string badSha = File.Exists(Exe) ? Core.Sha256Of(Exe) : null;
             if (say != null) say("코어닷프린터를 닫는 중…");
             bool was = Core.StopApp(15000);
             string tmp = Exe + ".rollback";
@@ -132,21 +171,21 @@ namespace CoreDot
             sb.AppendLine("installed_at=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("rolled_back=" + reason);
             sb.AppendLine("rolled_back_from=" + (curTag ?? ""));
-            File.WriteAllText(Path.Combine(Core.AppDir, Core.StateName), sb.ToString(), Encoding.UTF8);
+            if (!string.IsNullOrEmpty(badSha)) sb.AppendLine("rolled_back_sha256=" + badSha);
+            Core.WriteAtomic(Path.Combine(Core.AppDir, Core.StateName), sb.ToString(), Encoding.UTF8);
             Core.TryDelete(Prev);
-            if (Prefs.Set("coredotprinter", Prefs.Off)) Core.Log("[coredotprinter] 업데이트 방식 = 업데이트 안 함 (앞 판으로 되돌렸으므로)");
-            Core.Log("코어닷프린터 앞 판으로 되돌림 (" + reason + "): " + curTag + " → " + prevTag);
+            Core.Log("코어닷프린터 이전 버전으로 되돌림 (" + reason + "): " + curTag + " → " + prevTag + " · 이 파일(" + badSha + ")은 다시 받지 않음");
             if (was || start) { try { Core.StartApp(false); } catch (Exception e) { Core.Log("다시 켜기 실패: " + e.Message); } }
             return prevTag;
         }
 
-        /// <summary>자동 업데이트 뒤: 60초 동안 살아 있나 — 아니면 앞 판으로 되돌리고 켠다. 되돌렸으면 true.</summary>
+        /// <summary>자동 업데이트 뒤: 60초 동안 살아 있나 — 아니면 이전 버전으로 되돌리고 켠다. 되돌렸으면 true.</summary>
         public static bool WatchAfterAutoUpdate(string newTag)
         {
             bool up = KioskLogic.StaysUp(AppCount, 60, 2, delegate(int s) { Thread.Sleep(s * 1000); });
             if (up) { Core.Log("업데이트 뒤 60초 동안 코어닷프린터가 잘 돌았음 (" + newTag + ")"); return false; }
-            Core.Log("업데이트 뒤 코어닷프린터가 60초 안에 꺼짐 (" + newTag + ") — 앞 판으로 되돌림");
-            if (PrevTag() == null) { Core.Log("  되돌릴 앞 판이 없음"); return false; }
+            Core.Log("업데이트 뒤 코어닷프린터가 60초 안에 꺼짐 (" + newTag + ") — 이전 버전으로 되돌림");
+            if (PrevTag() == null) { Core.Log("  되돌릴 이전 버전이 없음"); return false; }
             try { Rollback(null, "auto", true); return true; }
             catch (Exception e) { Core.Log("  자동 되돌리기 실패: " + e.Message); return false; }
         }
@@ -201,9 +240,7 @@ namespace CoreDot
             string text = File.ReadAllText(file, Encoding.UTF8);
             string next = KioskLogic.JsonSetTopRaw(text, KeyUrl, KioskLogic.JsonString(url));
             Core.ParseJson(next.TrimStart('\uFEFF'));   // 고친 글이 JSON 인지 한 번 더
-            string tmp = file + ".manager.tmp";
-            File.WriteAllText(tmp, next, new UTF8Encoding(false));
-            File.Replace(tmp, file, file + ".manager.bak");
+            Core.WriteAtomic(file, next, new UTF8Encoding(false), file + ".manager.bak");
             Core.Log("코어닷프린터 중앙 주소 = " + (url == "" ? "(자동 찾기)" : url) + " (" + file + ")");
         }
     }
@@ -351,7 +388,7 @@ namespace CoreDot
             sb.AppendLine("Windows: " + PcInfo.Windows() + " (" + Environment.OSVersion.Version + ", " + (Environment.Is64BitOperatingSystem ? "64비트" : "32비트") + ")");
             sb.AppendLine("IP: " + (PcInfo.LanIp() ?? "없음"));
             sb.AppendLine("관리센터: " + Program.Version);
-            try { sb.AppendLine("코어닷프린터: " + (Core.InstalledVersion() ?? "설치 안 됨") + (PrinterRollback.PrevTag() != null ? " (앞 판 " + PrinterRollback.PrevTag() + " 있음)" : "")); } catch { }
+            try { sb.AppendLine("코어닷프린터: " + (Core.InstalledVersion() ?? "설치 안 됨") + (PrinterRollback.PrevTag() != null ? " (이전 버전 " + PrinterRollback.PrevTag() + " 있음)" : "")); } catch { }
             sb.AppendLine();
             sb.AppendLine("[디스크]");
             try
@@ -359,7 +396,7 @@ namespace CoreDot
                 foreach (var d in DriveInfo.GetDrives())
                 {
                     if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
-                    sb.AppendLine("  " + d.Name + " 남은 " + Gb(d.AvailableFreeSpace) + " / " + Gb(d.TotalSize));
+                    sb.AppendLine("  " + d.Name + " 남은 " + DiskSpace.Gb(d.AvailableFreeSpace) + " / " + DiskSpace.Gb(d.TotalSize));
                 }
             }
             catch (Exception e) { sb.AppendLine("  읽지 못함: " + e.Message); }
@@ -383,6 +420,6 @@ namespace CoreDot
             return sb.ToString();
         }
 
-        static string Gb(long b) { return (b / 1024.0 / 1024.0 / 1024.0).ToString("0.0") + "GB"; }
+
     }
 }

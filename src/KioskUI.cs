@@ -60,7 +60,7 @@ namespace CoreDot
                 out powerSet, "적용", delegate { System_("power.set", "절전 · 화면 꺼짐을 끕니다. 계속할까요?"); },
                 out powerUndo, "되돌리기", delegate { System_("power.undo", "전원 설정을 바꾸기 전으로(없으면 윈도우 기본으로) 되돌립니다. 계속할까요?"); });
             wuSt = Section("행사 중 윈도우 업데이트 재시작 막기",
-                "로그인해 있는 동안 업데이트 때문에 저절로 다시 시작하지 않게 하고, 사용 시간을 6시~24시로 둡니다. 업데이트는 계속 받습니다. Windows Home 에서는 '재시작 막기' 정책이 안 먹고 사용 시간만 적용됩니다. [7일 멈추기] 는 업데이트 받기를 7일 쉽니다 (설정 앱의 일시 중지와 같음). 행사가 끝나면 되돌리고 PC 를 한 번 다시 시작해 업데이트를 마치세요.",
+                "로그인해 있는 동안 업데이트 때문에 저절로 다시 시작하지 않게 하고, 사용 시간을 6시~24시로 둡니다. 업데이트는 계속 받습니다. Windows Home 에서는 '재시작 막기' 정책이 적용되지 않고 사용 시간만 적용됩니다. [7일 멈추기] 는 업데이트 받기를 7일 쉽니다 (설정 앱의 일시 중지와 같음 · 7일에 한 번, 이어서 35일까지). 행사가 끝나면 되돌리고 PC 를 한 번 다시 시작해 업데이트를 마치세요.",
                 out wuSet, "적용", delegate { System_("wu.set", "업데이트 뒤 저절로 다시 시작하는 것을 막습니다. 계속할까요?"); },
                 out wuUndo, "되돌리기", delegate { System_("wu.undo", "업데이트 설정을 바꾸기 전으로 되돌립니다. 계속할까요?"); },
                 out pauseSet, "7일 멈추기", delegate { System_("wupause.set", "윈도우 업데이트를 7일 동안 받지 않습니다. 보안 업데이트도 늦어집니다. 계속할까요?"); },
@@ -214,13 +214,16 @@ namespace CoreDot
                 powerSet.Enabled = s.Power != true; powerUndo.Enabled = true;
                 Put(wuSt, (s.Wu ? "✔ 적용됨 (사용 시간 6시~24시)" : "적용 안 됨")
                     + (s.PausedUntil != null ? "  ·  업데이트 멈춤 " + s.PausedUntil.Value.ToLocalTime().ToString("M월 d일 HH:mm") + " 까지" : ""),
-                    s.Wu || s.PausedUntil != null ? UI.Ok : UI.Muted);
+                    s.Wu ? UI.Ok : UI.Muted);   // 멈춤만 있으면 '적용 안 됨' 이므로 초록이 아니다
                 wuSet.Enabled = !s.Wu; wuUndo.Enabled = true;
                 pauseSet.Enabled = true; pauseUndo.Enabled = s.PausedUntil != null;
                 Put(notifySt, s.Notify ? "✔ 적용됨 (알림 팝업 끔)" : "적용 안 됨", s.Notify ? UI.Ok : UI.Muted);
                 notifySet.Enabled = !s.Notify; notifyUndo.Enabled = s.Notify;
-                Put(autoSt, s.AutoLogon ? "✔ 켜짐  ·  " + (s.AutoUser ?? "?") + (s.PlainPassword ? "  ·  레지스트리에 비밀번호가 그대로 적혀 있음 — [켜기] 로 다시 저장하면 지웁니다" : "")
-                    : "꺼짐", s.AutoLogon ? (s.PlainPassword ? UI.Warn : UI.Ok) : UI.Muted);
+                // 둘째 줄은 알릴 것이 있을 때만 (칸은 두 줄 높이 — 줄을 직접 나눠 말 중간에서 끊기지 않게)
+                string note = s.PlainPassword ? "레지스트리에 비밀번호가 그대로 있음 — [켜기…] 로 다시 저장하면 지움"
+                    : s.PasswordLess ? "Windows Hello 전용 로그인이 켜져 있음 — [켜기…] 창에서 끌 수 있음" : null;
+                Put(autoSt, (s.AutoLogon ? "✔ 켜짐  ·  " + (s.AutoUser ?? "?") : "꺼짐") + (note != null ? "\r\n" + note : ""),
+                    note != null ? UI.Warn : s.AutoLogon ? UI.Ok : UI.Muted);
                 autoSet.Enabled = File.Exists(Paths.ManagerExe); autoUndo.Enabled = s.AutoLogon;
             }
             if (c == null) Put(centralSt, "읽지 못했습니다: " + cerr, UI.Bad);
@@ -381,18 +384,18 @@ namespace CoreDot
                 return f.ShowDialog() == DialogResult.OK ? 0 : 2;
         }
 
-        /// <summary>LSA 에 비밀번호를 넣고 Winlogon 을 켠다. 비밀번호는 로그에 적지 않는다.</summary>
-        public static void Enable(string user, string domain, string password)
+        /// <summary>전 값을 적어 두고 LSA 에 비밀번호를 넣은 뒤 Winlogon 을 켠다 (KioskSystem.AutoLogonEnable). 비밀번호는 로그에 적지 않는다.</summary>
+        public static void Enable(string user, string domain, string password, bool pwlessOff)
         {
-            Lsa.Store("DefaultPassword", password);
-            KioskReg.WriteAll(KioskLogic.AutoLogonSetOps(user, domain));
-            Core.Log("자동 로그인 켬: " + (string.IsNullOrEmpty(domain) ? "" : domain + "\\") + user + " (비밀번호는 LSA)");
+            KioskSystem.AutoLogonEnable(user, domain, password, pwlessOff);
+            Core.Log("자동 로그인 켬: " + (string.IsNullOrEmpty(domain) ? "" : domain + "\\") + user + " (비밀번호는 LSA)" + (pwlessOff ? " · Windows Hello 전용 로그인 끔" : ""));
         }
     }
 
     class AutoLogonForm : Form
     {
         readonly TextBox user, domain, pw, pw2;
+        readonly CheckBox pwless;
 
         public AutoLogonForm()
         {
@@ -416,6 +419,20 @@ namespace CoreDot
             domain = Field("PC · 도메인", AutoLogon.SessionValue(7) ?? Environment.MachineName, lw, w, ref yy);
             pw = Field("비밀번호", "", lw, w, ref yy); pw.UseSystemPasswordChar = true;
             pw2 = Field("한 번 더", "", lw, w, ref yy); pw2.UseSystemPasswordChar = true;
+            bool hello = false;
+            try { hello = KioskSystem.PasswordLessOn(); } catch { }
+            if (hello)
+            {
+                // 몰래 바꾸지 않는다 — 보이게 묻고, 되돌리기 때 함께 되돌린다
+                var hw = UI.Wrap("이 PC 는 'Microsoft 계정에 Windows Hello 로그인만 허용' 이 켜져 있어 자동 로그인이 무시됩니다. (설정 → 계정 → 로그인 옵션)", 20, yy, w, UI.Small);
+                hw.ForeColor = UI.Warn;
+                Controls.Add(hw);
+                yy = hw.Bottom + UI.S(4);
+                pwless = new CheckBox { Text = "그 설정도 끄기 (자동 로그인을 되돌리면 다시 켬)", Checked = true, AutoSize = false };
+                pwless.SetBounds(UI.S(20), yy, UI.S(w), UI.S(26));
+                Controls.Add(pwless);
+                yy = pwless.Bottom + UI.S(4);
+            }
 
             var cancel = UI.Btn("취소", delegate { DialogResult = DialogResult.Cancel; Close(); });
             var ok = UI.Btn("켜기", delegate { Save(); });
@@ -462,7 +479,7 @@ namespace CoreDot
             if (chk == 1326) { MessageBox.Show(this, "사용자 이름이나 비밀번호가 틀립니다.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); pw.SelectAll(); pw.Focus(); return; }
             if (chk != 0 && MessageBox.Show(this, "비밀번호를 확인하지 못했습니다 (" + new Win32Exception(chk).Message + ").\r\n그래도 저장할까요? 틀리면 PC 를 켤 때 로그인 화면에서 멈춥니다.",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            try { AutoLogon.Enable(u, d, pw.Text); }
+            try { AutoLogon.Enable(u, d, pw.Text, pwless != null && pwless.Checked); }
             catch (Exception e) { Core.Log("자동 로그인 켜기 실패: " + e.Message); MessageBox.Show(this, "저장하지 못했습니다: " + e.Message, Text); return; }
             finally { pw.Text = ""; pw2.Text = ""; }
             MessageBox.Show(this, "자동 로그인을 켰습니다. 다음에 PC 를 켤 때부터 " + u + " 로 바로 들어갑니다.", Text);

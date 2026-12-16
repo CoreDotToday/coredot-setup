@@ -287,7 +287,7 @@ namespace CoreDot
             string bak = exe + ".bak";
             if (status != null) status("코어닷프린터를 닫는 중…");
             bool wasRunning = StopApp(15000);
-            var prev = PrinterRollback.BeforeReplace();   // 앞 판 보관 (PrinterExtras.cs)
+            var prev = PrinterRollback.BeforeReplace();   // 이전 버전 보관 (PrinterExtras.cs)
             if (status != null) status("새 버전으로 바꾸는 중…");
             Exception last = null;
             for (int i = 0; i < 15; i++)
@@ -336,6 +336,20 @@ namespace CoreDot
         public static void TryDelete(string f)
         {
             try { if (File.Exists(f)) File.Delete(f); } catch { }
+        }
+
+        /// <summary>옆에 임시 파일로 쓰고 바꿔 끼운다 (쓰다 끊겨도 반쪽 파일이 남지 않게). backup 을 주면 전 파일을 그 이름으로 남긴다.
+        /// 임시 이름은 매번 달라 두 프로세스가 같이 써도 서로의 임시 파일을 덮지 않는다.</summary>
+        public static void WriteAtomic(string path, string text, Encoding enc, string backup = null)
+        {
+            string tmp = path + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, text, enc ?? Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(tmp, path, backup);
+                else File.Move(tmp, path);
+            }
+            finally { TryDelete(tmp); }
         }
 
         public static string Mb(long bytes)

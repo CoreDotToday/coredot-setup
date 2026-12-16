@@ -178,10 +178,10 @@ namespace CoreDot
                     var pr = printer ?? Core.GetLatestPrinter();
                     bool runningBefore = PrinterRollback.AppCount() > 0;
                     bool changed = Core.UpdatePrinterApp(pr, false, delegate(string s) { Set("coredotprinter", "installing", s); });
-                    // 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 앞 판으로 되돌린다 (그 뒤 '업데이트 안 함')
+                    // 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 이전 버전으로 되돌린다 (그 파일은 다시 받지 않음 — 다른 파일이 나오면 다시)
                     if (changed && !interactive && runningBefore && PrinterRollback.WatchAfterAutoUpdate(pr.Tag))
                     {
-                        Set("coredotprinter", "error", pr.Tag + " 이 켜지지 않아 앞 판으로 되돌림");
+                        Set("coredotprinter", "error", pr.Tag + " 이 켜지지 않아 이전 버전으로 되돌림");
                         r.Fails++;
                     }
                     else Set("coredotprinter", "done", pr.Tag + " 설치 완료");
@@ -569,9 +569,12 @@ namespace CoreDot
     class HubForm : Form
     {
         readonly Panel rows;
-        readonly Label info, pc;
+        readonly Label info, pc, info2;   // info2 = 둘째 줄 (USB 설치 파일 · 시계) — 첫 줄 끝에 붙이면 좁은 창에서 잘린다
+        readonly FlowLayoutPanel bottom;
+        string netHint, usbHint, clockText;
         CatalogData cat;
         string prevTag, rolledBack;
+        bool skipped;   // 최신 코어닷프린터가 되돌린 그 파일이라 건너뜀
         ReleaseInfo printer;
         List<Catalog.Pending> pending = new List<Catalog.Pending>();
         bool busy;
@@ -609,8 +612,19 @@ namespace CoreDot
             info.ForeColor = UI.Muted;
             info.Font = UI.Small;
             info.AutoEllipsis = true;
-            UI.Place(info, 20, 40, narrow ? w - 40 : 520, 20);
+            UI.Place(info, 20, 40, narrow ? w - 40 : w - 520, 20);
             top.Controls.Add(info);
+            // 둘째 줄은 위 단추 아래 창 너비 전체 (인터넷 · USB 설치 파일 · 시계 — 첫 줄 끝에 붙이면 좁은 창에서 잘렸다)
+            var line2 = new Panel();
+            line2.Dock = DockStyle.Top;
+            line2.Height = UI.S(24);
+            line2.Padding = new Padding(UI.S(20), 0, UI.S(20), UI.S(2));
+            info2 = new Label();
+            info2.ForeColor = UI.Muted;
+            info2.Font = UI.Small;
+            info2.AutoEllipsis = true;
+            info2.Dock = DockStyle.Fill;
+            line2.Controls.Add(info2);
             var actions = new FlowLayoutPanel();
             actions.FlowDirection = FlowDirection.RightToLeft;
             if (narrow)
@@ -630,9 +644,12 @@ namespace CoreDot
             actions.Controls.Add(UI.Btn("키오스크 설정", delegate { using (var f = new KioskForm()) f.ShowDialog(this); }));
             top.Controls.Add(actions);
 
-            var bottom = new FlowLayoutPanel();
+            // 아래 '문제 해결' 줄 — 좁은 창이면 두 줄로 접히고 높이가 늘어난다 (FitBottom)
+            bottom = new FlowLayoutPanel();
             bottom.Dock = DockStyle.Bottom;
+            bottom.WrapContents = true;
             bottom.Height = UI.S(44);
+            bottom.SizeChanged += delegate { FitBottom(); };
             bottom.Padding = new Padding(UI.S(14), UI.S(8), UI.S(14), 0);
             var tl = new Label();
             tl.Text = "문제 해결:";
@@ -654,7 +671,27 @@ namespace CoreDot
 
             Controls.Add(rows);
             Controls.Add(bottom);
+            Controls.Add(line2);
             Controls.Add(top);
+            FitBottom();
+        }
+
+        void FitBottom()
+        {
+            if (bottom == null || bottom.Width <= 0) return;
+            int h = bottom.GetPreferredSize(new Size(bottom.Width, 0)).Height;
+            h = Math.Max(UI.S(44), h + UI.S(2));
+            if (bottom.Height != h) bottom.Height = h;
+        }
+
+        /// <summary>둘째 줄: USB 설치 파일 안내 · 시계 차이.</summary>
+        void ShowInfo2()
+        {
+            var parts = new List<string>();
+            if (netHint != null) parts.Add(netHint);
+            if (usbHint != null) parts.Add(usbHint);
+            if (clockText != null) parts.Add(clockText);
+            info2.Text = string.Join("  ·  ", parts.ToArray());
         }
 
         protected override void OnShown(EventArgs e)
@@ -668,6 +705,7 @@ namespace CoreDot
             if (busy) return;
             busy = true;
             info.Text = "확인하는 중…";
+            netHint = null; usbHint = null; clockText = null; info2.Text = "";
             var t = new Thread(delegate()
             {
                 string err = null;
@@ -680,21 +718,24 @@ namespace CoreDot
                 string app = Core.InstalledVersion();
                 bool running = PrinterRollback.AppCount() > 0;
                 string prev = PrinterRollback.PrevTag(), rb = app == null ? null : PrinterRollback.RolledBack();
+                bool sk = false;
+                try { sk = app != null && printer != null && !Core.IsUpToDate(printer) && PrinterRollback.Skip(printer, false); } catch { }
                 string line = null;
                 try { line = PcInfo.Line(); } catch { }
                 Post(delegate
                 {
                     busy = false;
                     pending = p;
-                    prevTag = prev; rolledBack = rb;
+                    prevTag = prev; rolledBack = rb; skipped = sk;
                     if (line != null) pc.Text = line;
                     Build(have, printers, app, running);
                     if (err != null) info.Text = err;
-                    else info.Text = (cat != null && cat.FromCache ? "인터넷 연결 안 됨 — 마지막으로 받은 목록 · " : "")
-                        + (p.Count == 0 ? "모두 최신입니다" : p.Count + "개 항목을 설치하거나 업데이트할 수 있습니다")
+                    else info.Text = (p.Count == 0 ? "모두 최신입니다" : p.Count + "개 항목을 설치하거나 업데이트할 수 있습니다")
                         + "  ·  " + DateTime.Now.ToString("HH:mm") + " 확인";
                     info.ForeColor = err != null ? UI.Bad : p.Count == 0 ? UI.Ok : UI.Warn;
-                    if ((err != null || (cat != null && cat.FromCache)) && OfflinePackage.Find() != null) info.Text += "  ·  USB 설치 꾸러미 있음 → [USB 에서 설치]";
+                    if (err == null && cat != null && cat.FromCache) netHint = "인터넷 연결 안 됨 — 마지막으로 받은 목록";
+                    if ((err != null || (cat != null && cat.FromCache)) && OfflinePackage.Find() != null) usbHint = "USB 설치 파일 있음 → [USB 에서 설치]";
+                    ShowInfo2();
                     ShowClock();
                     Splash.Close();   // 첫 목록이 그려졌다 (1초 안이면 채우고 닫음 · 5초가 지나면 이미 닫혔음)
                 });
@@ -703,18 +744,19 @@ namespace CoreDot
             t.Start();
         }
 
-        /// <summary>시계 차이를 따로 재서(몇 초 걸림) 안내 줄 끝에 붙인다. 1분 넘게 틀리면 경고 색.</summary>
+        /// <summary>시계 차이를 따로 재서(몇 초 걸림) 둘째 줄에 쓴다. 1분 넘게 틀리면 경고 색 (HTTP Date 로만 쟀으면 ±1초 · 5초 아래는 '맞음').</summary>
         void ShowClock()
         {
             var t = new Thread(delegate()
             {
-                double off = TimeSync.Measure();
-                if (double.IsNaN(off)) return;
+                var r = TimeSync.MeasureEx();
+                if (double.IsNaN(r.Offset)) return;
                 Post(delegate
                 {
                     if (busy) return;   // 그 사이 다시 확인 중
-                    info.Text += "  ·  시계 " + TimeSync.Format(off);
-                    if (Math.Abs(off) > 60) info.ForeColor = UI.Warn;
+                    clockText = "시계 " + TimeSync.Format(r.Offset, r.Ntp);
+                    ShowInfo2();
+                    info2.ForeColor = TimeSync.Warn(r.Offset, r.Ntp) ? UI.Warn : UI.Muted;
                 });
             });
             t.IsBackground = true;
@@ -757,18 +799,16 @@ namespace CoreDot
             // 코어닷프린터
             {
                 var p = PendingFor("coredotprinter");
-                string status, sub = app == null ? "설치 안 됨" : app + (rolledBack != null ? "  (앞 판으로 되돌림" + (rolledBack == "auto" ? " — 새 판이 켜지지 않음" : "") + ")" : "");
+                string status, sub = app == null ? "설치 안 됨" : app + (rolledBack != null ? "  (되돌림)" : "");
                 Color col;
-                string mode;
-                if (!prefs.TryGetValue("coredotprinter", out mode)) mode = Prefs.Auto;
                 if (app == null) { status = "설치 안 됨"; col = UI.Bad; }
-                else if (rolledBack != null && mode == Prefs.Off) { status = "자동으로 다시 받으려면 [자동 업데이트]"; col = UI.Warn; }
+                else if (skipped) { status = "새 버전 " + (printer == null ? "" : printer.Tag + " ") + (rolledBack == "auto" ? "이 켜지지 않아 건너뜀" : "건너뜀 (되돌린 파일)"); col = UI.Warn; }
                 else if (p != null) { status = "업데이트 있음 → " + p.To; col = UI.Warn; }
                 else { status = running ? "최신 · 실행 중" : "최신 · 꺼져 있음"; col = UI.Ok; }
                 var btns = new List<Control>();
                 if (app != null) btns.Add(ModeFor("coredotprinter", prefs));
                 if (app != null) btns.Add(UI.Btn("열기", delegate { Core.StartApp(false); }));
-                if (app != null && prevTag != null) { string pt = prevTag; btns.Add(UI.Btn("앞 판으로", delegate { RollbackPrinter(app, pt); })); }
+                if (app != null && prevTag != null) { string pt = prevTag; btns.Add(UI.Btn("이전 버전으로", delegate { RollbackPrinter(app, pt); })); }
                 btns.Add(ActionButton("coredotprinter", app == null ? "설치" : p != null ? "업데이트" : null, "코어닷프린터", app, printer == null ? null : printer.Tag));
                 if (app != null) btns.Add(RemoveButton("coredotprinter", "코어닷프린터", app, have));
                 AddRow("코어닷프린터", sub, status, col, btns);
@@ -1014,25 +1054,25 @@ namespace CoreDot
             Reload();
         }
 
-        /// <summary>[앞 판으로] — 사용자 권한으로 (코어닷프린터는 사용자 쪽에서 바꾼다). 되돌린 뒤 '업데이트 안 함'.</summary>
+        /// <summary>[이전 버전으로] — 사용자 권한으로 (코어닷프린터는 사용자 쪽에서 바꾼다). 업데이트 방식은 그대로, 되돌린 파일만 건너뛴다.</summary>
         void RollbackPrinter(string cur, string prev)
         {
             if (busy) return;
-            if (MessageBox.Show(this, "코어닷프린터를 " + cur + " 에서 앞 판 " + prev + " 으로 되돌립니다.\r\n켜져 있으면 잠깐 닫았다가 다시 켭니다. 인쇄 중이 아닐 때 하세요.\r\n\r\n"
-                + "되돌린 뒤에는 업데이트 방식이 '업데이트 안 함' 으로 바뀝니다 (아니면 다음 확인 때 다시 새 판으로 바뀝니다).\r\n계속할까요?",
-                "앞 판으로", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "코어닷프린터를 " + cur + " 에서 이전 버전 " + prev + " 으로 되돌립니다.\r\n켜져 있으면 잠깐 닫았다가 다시 켭니다. 인쇄 중이 아닐 때 하세요.\r\n\r\n"
+                + "업데이트 방식은 그대로 둡니다. 지금의 " + cur + " 파일은 다시 받지 않고, 고친 새 파일이 나오면 평소처럼 업데이트합니다.\r\n계속할까요?",
+                "이전 버전으로", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true;
-            info.Text = "앞 판으로 되돌리는 중…";
+            info.Text = "이전 버전으로 되돌리는 중…";
             var t = new Thread(delegate()
             {
                 string err = null, tag = null;
                 try { tag = PrinterRollback.Rollback(delegate(string s) { Post(delegate { info.Text = s; }); }, "manual", false); }
-                catch (Exception e) { err = e.Message; Core.Log("앞 판으로 되돌리기 실패: " + e); }
+                catch (Exception e) { err = e.Message; Core.Log("이전 버전으로 되돌리기 실패: " + e); }
                 Post(delegate
                 {
                     busy = false;
-                    if (err != null) MessageBox.Show(this, "되돌리지 못했습니다: " + err, "앞 판으로", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    else MessageBox.Show(this, "코어닷프린터를 " + tag + " 으로 되돌렸습니다.\r\n업데이트 방식: 업데이트 안 함\r\n\r\n새 판이 나오면 다시 자동으로 바꾸려면 [자동 업데이트] 로 바꾸세요.", "앞 판으로");
+                    if (err != null) MessageBox.Show(this, "되돌리지 못했습니다: " + err, "이전 버전으로", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else MessageBox.Show(this, "코어닷프린터를 " + tag + " 으로 되돌렸습니다.\r\n\r\n되돌린 파일은 다시 받지 않고, 고친 새 파일이 나오면 업데이트 방식대로 바뀝니다.", "이전 버전으로");
                     Reload();
                 });
             });

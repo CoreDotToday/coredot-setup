@@ -135,12 +135,12 @@ namespace CoreDot
         {
             why = null;
             var pkg = OfflinePackage.Find();
-            if (pkg == null) { why = "USB 설치 꾸러미(" + OfflinePackage.FolderName + " 폴더)를 찾지 못했습니다.\r\n이동식 드라이브의 맨 위나 이 프로그램 옆에 두세요."; return null; }
+            if (pkg == null) { why = "USB 설치 파일(" + OfflinePackage.FolderName + " 폴더)를 찾지 못했습니다.\r\n이동식 드라이브의 맨 위나 이 프로그램 옆에 두세요."; return null; }
             Core.Log("USB 꾸러미: " + pkg.Root);
             if (!asked)
             {
                 if (silent) { why = "인터넷 안 됨 — 창 없는 설치는 /offline 을 붙여야 USB 를 씀"; return null; }
-                if (MessageBox.Show("인터넷에 연결되지 않습니다.\r\nUSB 설치 꾸러미(" + pkg.Root + ")로 설치할까요?", "코어닷 관리센터 설치",
+                if (MessageBox.Show("인터넷에 연결되지 않습니다.\r\nUSB 설치 파일(" + pkg.Root + ")로 설치할까요?", "코어닷 관리센터 설치",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
             }
             if (cached == null) cached = Catalog.LoadCached();
@@ -169,7 +169,7 @@ namespace CoreDot
             OfflinePkg = pkg;
             OfflinePrinter = pr;
             Downloader.LocalSource = pkg;
-            if (dec.Catalog.Items.Count == 0 && pr == null) { why = "USB 꾸러미에 설치할 수 있는 것이 없습니다."; OfflinePkg = null; Downloader.LocalSource = null; return null; }
+            if (dec.Catalog.Items.Count == 0 && pr == null) { why = "USB 설치 파일에 설치할 수 있는 것이 없습니다."; OfflinePkg = null; Downloader.LocalSource = null; return null; }
             return dec.Catalog;
         }
 

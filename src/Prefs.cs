@@ -151,10 +151,7 @@ namespace CoreDot
                     Directory.CreateDirectory(Dir);
                     // 사용자도 쓰는 폴더 — 연결(정션)로 바뀌었으면 쓰지 않는다 (관리자로 도는 설치기가 엉뚱한 곳에 쓰지 않게)
                     if (SafePath.TrustedChildDir(Paths.DataDir, Dir) == null) throw new Exception("prefs 폴더를 믿을 수 없음");
-                    string tmp = File_ + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp";
-                    File.WriteAllText(tmp, Core.ToJson(o), Encoding.UTF8);
-                    if (File.Exists(File_)) File.Replace(tmp, File_, null);
-                    else File.Move(tmp, File_);
+                    Core.WriteAtomic(File_, Core.ToJson(o), Encoding.UTF8);
                     foreach (var kv in changes) Core.Log("업데이트 방식: " + kv.Key + " = " + Label(Norm(kv.Value)));
                     return true;
                 }

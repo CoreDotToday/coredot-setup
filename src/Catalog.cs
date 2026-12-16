@@ -434,7 +434,8 @@ namespace CoreDot
             {
                 try
                 {
-                    if (!Core.IsUpToDate(printer))
+                    // 이전 버전으로 되돌린 그 파일이면 건너뛴다 (다른 파일이 나왔으면 표를 지우고 평소대로 — PrinterRollback.Skip)
+                    if (!Core.IsUpToDate(printer) && !PrinterRollback.Skip(printer, true))
                     {
                         string have = Core.InstalledVersion();
                         string to = printer.Tag;

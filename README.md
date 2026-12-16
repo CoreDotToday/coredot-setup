@@ -38,18 +38,18 @@ Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe
 - **스스로 업데이트**: 관리센터 새 판도 같은 방식으로 저절로 바뀝니다
 - 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더 · **[USB 에서 설치]** · **로그 내보내기** (바탕 화면에 zip — 관리센터 · 서비스 · 코어닷프린터 로그, 판 기록, 목록, 설정, PC 정보 · 프린터 · 디스크. 토큰 · 연결 키 · 비밀번호는 \*\*\* 로 가림)
 - 창 위에 **PC 이름 · Windows 판 · 랜 IP**
-- **코어닷프린터 [앞 판으로]**: 업데이트 때마다 바꾸기 전 exe 를 `CoreDotPrinter.prev.exe` 로 두고(판 · SHA256 은 `version.txt` 의 `prev_tag` · `prev_sha256`) 되돌릴 수 있습니다. 되돌린 뒤 업데이트 방식은 '업데이트 안 함' — 다시 새 판을 받으려면 [자동 업데이트]. 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 저절로 앞 판으로 되돌립니다
+- **코어닷프린터 [이전 버전으로]**: 업데이트 때마다 바꾸기 전 exe 를 `CoreDotPrinter.prev.exe` 로 두고(판 · SHA256 은 `version.txt` 의 `prev_tag` · `prev_sha256`) 되돌릴 수 있습니다. 되돌리면 문제 있던 파일의 SHA256 을 `version.txt` 의 `rolled_back_sha256` 에 적고 업데이트 방식은 그대로 둡니다 — 자동 확인 · 관리센터는 최신 릴리스 파일의 SHA256 이 그것과 같을 때만 건너뛰고(창에 '새 버전 … 건너뜀'), 다른 파일(고친 판)이 나오면 그 표를 지우고 평소처럼 업데이트합니다. 자동 업데이트로 다시 켠 새 버전이 60초 안에 꺼지면 저절로 이전 버전으로 되돌립니다 (같은 방식)
 - **[키오스크 설정]** (항목마다 지금 상태 · 경고 · [되돌리기]):
   - 절전 · 화면 꺼짐 끔 — 전원 계획(AC)의 화면 · 절전 · 최대 절전 '안 함', USB 선택적 절전 끔 (SYSTEM 서비스)
-  - 행사 중 업데이트 재시작 막기 — 정책 `NoAutoRebootWithLoggedOnUsers=1` · `SetActiveHours` 6~24시, 설정 앱의 사용 시간 6~24시, [7일 멈추기] = 설정 앱의 '업데이트 일시 중지' 값 (SYSTEM 서비스). **한계**: Windows Home 은 `HKLM\Software\Policies` 의 업데이트 정책을 따르지 않아 재시작 막기는 안 먹고 사용 시간 · 일시 중지만 됩니다. 사용 시간은 18시간이 최대라 0~6시에는 재시작할 수 있습니다. 회사 그룹 정책(도메인)이 있으면 그것이 이깁니다
+  - 행사 중 업데이트 재시작 막기 — 정책 `NoAutoRebootWithLoggedOnUsers=1` · `SetActiveHours` 6~24시, 설정 앱의 사용 시간 6~24시, '사용 시간 자동 조정'(`SmartActiveHoursState`) 끔, [7일 멈추기] = 설정 앱의 '업데이트 일시 중지' 값 (Windows 11 의 `PauseUpdatesStartTime` 포함, SYSTEM 서비스 — 7일에 한 번만, 이어서 35일을 넘기면 거절). `AUOptions` 는 건드리지 않습니다 (4 = 예약 설치는 오히려 정해진 시각에 설치 · 재시작을 강제). **한계**: Windows Home 은 `HKLM\Software\Policies` 의 업데이트 정책을 따르지 않아 재시작 막기는 적용되지 않고 사용 시간 · 일시 중지만 됩니다. 사용 시간은 18시간이 최대라 0~6시에는 재시작할 수 있습니다. 회사 그룹 정책(도메인)이 있으면 그것이 이깁니다
   - 알림 끄기 — 로그인한 사용자의 HKCU (`ToastEnabled=0` 등, 관리센터가 직접)
-  - 자동 로그인 — [켜기] 는 관리센터를 관리자 확인(UAC)을 받아 `--autologon` 으로 한 번 띄우고, 그 창에 적은 비밀번호를 그 프로세스가 확인(LogonUser) 뒤 `LsaStorePrivateData("DefaultPassword")` 로 바로 넣습니다 (요청 파일 · 명령줄 · 로그를 거치지 않음, 평문 `Winlogon\DefaultPassword` 는 지움). 끄기는 서비스가 LSA 비밀까지 지웁니다
+  - 자동 로그인 — [켜기] 는 관리센터를 관리자 확인(UAC)을 받아 `--autologon` 으로 한 번 띄우고, 그 창에 적은 비밀번호를 그 프로세스가 확인(LogonUser) 뒤 `LsaStorePrivateData("DefaultPassword")` 로 바로 넣습니다 (요청 파일 · 명령줄 · 로그를 거치지 않음, 평문 `Winlogon\DefaultPassword` 는 지움). 순서: 켜기 전 `AutoAdminLogon` · `DefaultUserName` · `DefaultDomainName` · `AutoLogonCount` 를 적어 두고 → LSA → 이름 · 도메인 → `AutoAdminLogon=1` 은 맨 끝, 중간에 실패하면 적어 둔 값으로 되돌림. Windows 11 의 'Windows Hello 로그인만 허용'(`PasswordLess\Device\DevicePasswordLessBuildVersion=2`)이 켜져 있으면 자동 로그인이 무시되므로 창에 알리고, 체크하면 함께 끕니다. 끄기는 서비스가 LSA 비밀까지 지우고 적어 둔 계정 값 · Windows Hello 설정을 되돌립니다 (켜기 전에도 자동 로그인이 켜져 있었으면 그 비밀번호는 남아 있지 않으므로 꺼 둠)
   - 코어닷프린터 중앙 주소 — 코어닷프린터 설정(`%LOCALAPPDATA%\CoreDotPrinter\config.json`, 못 쓰는 PC 는 exe 옆)의 `central_url` 한 칸만 고칩니다 (나머지는 글자 그대로, 고치기 전 사본 `config.json.manager.bak`). 켜져 있으면 닫고 저장한 뒤 다시 켭니다
   - 서비스는 `.kio` 요청 파일의 `action: kiosk` 와 정해 둔 id(`power.set` · `power.undo` · `wu.set` · `wu.undo` · `wupause.set` · `wupause.undo` · `autologon.undo`) 하나만 받습니다. 바꾸기 전 값은 `ProgramData\CoreDot\kiosk-backup.json` (관리자만 쓰기)
 - **받기**: 받기 전에 디스크 공간을 봅니다 (파일 크기 × 2 + 500MB — 받을 드라이브와 ProgramData 드라이브). 끊기면 2 · 5 · 15초 쉬고
   이어서 3번 더 (HTTP Range — GitHub 릴리스도 됨), 다음에 다시 받을 때도 받다 만 `.part` 에서 이어 받습니다. 끝나면 SHA256 확인, 틀리면 지움
 - **시계 맞추기**: 하루 한 번 서비스가 w32time 을 '자동' · 켜기, NTP 서버 `time.windows.com` · `time.google.com`, `w32tm /resync`
-  (도메인 PC 는 서버 설정을 건드리지 않음). 관리센터 창 위쪽 줄에 시계 차이 (1분 넘으면 주황)
+  (도메인 PC 는 서버 설정을 건드리지 않음). 1시간 넘게 틀리면(w32time 은 15시간쯤 넘게 틀린 시계를 거절한다) 먼저 NTP 로 잰 값으로 `SetSystemTime` 을 한 번 — 두 NTP 서버가 10초 안으로 맞을 때만, 사용자가 적은 시각은 받지 않음 (`MaxPos/NegPhaseCorrection` 은 건드리지 않음). 시계 차이는 NTP(UDP 123, `time.windows.com` · `time.google.com`)를 직접 물어 가운데 값, 안 되면 `www.google.com` · `www.microsoft.com` 의 HTTP Date(HEAD, 캐시 없이 — ±1초, 5초 아래는 '맞음'). 관리센터 창 위 둘째 줄에 시계 차이 (1분 넘으면 주황). 사용자 쪽에서 부르는 시계 맞추기 · 요약 새로 고침은 10분에 한 번만
 - 제거: 제어판 › 프로그램 › **코어닷 관리센터** (드라이버 · 프로그램 · 코어닷프린터는 남김)
 
 ## 인터넷이 안 되는 곳: USB 설치
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File tools\make-offline.ps1 -Out E:\     # E
 
 `CoreDotOffline\` = `catalog.json` · `packages\<파일>` (catalog 의 url 이름 그대로) · `CoreDotSetup.exe` · `CoreDotPrinter-<tag>.exe` + `printer.json {tag, sha256, size}`.
 모든 파일은 만들 때 SHA256 을 확인합니다. 키오스크에서 USB 의 `CoreDotOffline\CoreDotSetup.exe` 를 실행하거나 관리센터 **[USB 에서 설치]** →
-관리자 확인. 처음 설치 중 인터넷이 안 되면 USB 꾸러미(이동식 드라이브 맨 위 또는 exe 옆)를 쓸지 묻습니다. 창 없이: `--setup /silent /offline`.
+관리자 확인. 처음 설치 중 인터넷이 안 되면 USB 설치 파일(이동식 드라이브 맨 위 또는 exe 옆)를 쓸지 묻습니다. 창 없이: `--setup /silent /offline`.
 
 USB 를 꽂은 사람이 아무 목록이나 넣을 수 있으므로:
 - **SYSTEM 서비스는 USB 를 절대 보지 않습니다.** 관리자가 직접 연(UAC) 설치 창에서만 씁니다. 받아 둔 목록(`ProgramData\CoreDot\catalog.json`)도 USB 목록으로 덮어쓰지 않습니다
@@ -143,7 +143,7 @@ src\SetupMode.cs   첫 설치 · 작업 스케줄러 · 바로 가기 · 제어�
 src\Common.cs      공용 (로그 · HTTP · 해시 · 코어닷프린터 업데이트)
 src\Kiosk.cs       키오스크 설정 (절전 · 업데이트 · 알림 · 자동 로그인 — 계획 · 서비스 동작 · LSA)
 src\KioskUI.cs     키오스크 설정 창 · 자동 로그인 창 (--autologon)
-src\PrinterExtras.cs  코어닷프린터 앞 판 · 중앙 주소, 로그 내보내기, PC 정보
+src\PrinterExtras.cs  코어닷프린터 이전 버전 · 중앙 주소, 로그 내보내기, PC 정보
 src\Download.cs    받기 — 디스크 공간 · 이어 받기 · 다시 시도 · SHA256 · USB 에서 복사
 src\Offline.cs     USB(오프라인) 꾸러미 찾기 · 믿을 수 있나 판단
 src\TimeSync.cs    시계 맞추기 (서비스) · 시계 차이 재기
