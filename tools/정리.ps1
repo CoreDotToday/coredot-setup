@@ -2,6 +2,7 @@
 # (GitHub 에서 새로 설치하기 전에)
 #
 #   받은 CoreDotCleanup.ps1 을 오른쪽 클릭 → 'PowerShell 에서 실행'  (관리자 확인 창이 뜨면 [예])
+#   (관리자가 아니면 관리자 창을 띄워 끝날 때까지 기다리고 그 끝 코드로 끝난다 — 관리자 확인을 [아니요] 하면 코드 1)
 #   또는:  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\CoreDotCleanup.ps1"
 #   미리 보기 (아무것도 안 지움):  ... CoreDotCleanup.ps1 -WhatIf
 #
@@ -264,10 +265,12 @@ function Invoke-Main {
                '-LocalAppData', (& $q $LocalAppData), '-UserProfile', (& $q $UserProfile), '-UserSid', (& $q $UserSid),
                '-AppDir', (& $q $AppDir))
         try {
-            Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ($a -join ' ') -Verb RunAs | Out-Null
-            Write-Host '관리자 창에서 이어서 합니다 — 이 창은 닫아도 됩니다.'
-            $script:NoPauseHere = $true
-            return 0
+            Write-Host '관리자 창에서 이어서 합니다 — 그 창이 끝날 때까지 기다립니다.'
+            $pr = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList ($a -join ' ') -Verb RunAs -Wait -PassThru
+            $script:NoPauseHere = $true   # 관리자 창이 이미 엔터를 기다렸다
+            $ec = if ($pr) { [int]$pr.ExitCode } else { 1 }
+            Write-Host ("관리자 창이 끝났습니다 — {0}" -f $(if ($ec -eq 0) { '잘 됐습니다' } else { "멈췄거나 실패했습니다 (코드 $ec)" }))
+            return $ec
         } catch {
             Write-Host '관리자 확인을 받지 못해 멈췄습니다 (아무것도 지우지 않았습니다). 다시 실행해 관리자 확인 창에서 [예] 를 누르세요.' -ForegroundColor Red
             return 1

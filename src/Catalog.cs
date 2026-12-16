@@ -425,19 +425,22 @@ namespace CoreDot
         ///    (새 1.0.0 이 아직 1.0.7 이라 적힌 옛 목록을 보고 옛 판으로 내려 까는 일 · 그 옛 판이 다시 올리는 되풀이가 없게)
         ///  · series 가 더 크면 다음 번호 묶음 → 판 숫자와 상관없이 바꾼다
         ///  · 같으면 판이 높을 때만. 판이 같고 파일(SHA-256)이 다르면 같은 번호로 다시 낸 수정판 → 'x (수정판)'.
-        ///    다만 목록의 빌드 시각이 이 PC 것보다 앞이거나 같으면 (더 옛 수정판) 내리지 않는다. 판이 낮으면 절대 내리지 않는다.
+        ///    다만 목록의 빌드 시각이 이 PC 것보다 분명히 앞이면 (더 옛 수정판) 내리지 않는다 (같은 분은 바꿈). 깔린 파일이 목록의 파일이면 늘 없음. 판이 낮으면 절대 내리지 않는다.
         /// 서명 규칙(서명된 관리센터는 같은 서명자 파일로만)은 설치할 때 Engine.InstallManager 가 본다.</summary>
         public static Pending ManagerUpdate(CatalogData cat, string myVersion, string mySha, string myBuild)
         {
             if (cat == null || string.IsNullOrEmpty(cat.ManagerVersion) || string.IsNullOrEmpty(cat.ManagerUrl) || string.IsNullOrEmpty(cat.ManagerSha256)) return null;
+            // 깔린 파일이 목록의 그 파일이면 무엇보다 먼저 '없음' — series · 판을 손으로 잘못 적어도 같은 파일을 다시 까는 되풀이가 없게
+            if (!string.IsNullOrEmpty(mySha) && string.Equals(mySha, cat.ManagerSha256, StringComparison.OrdinalIgnoreCase)) return null;
             var p = new Pending { Id = "manager", Title = "코어닷 관리센터", From = myVersion, To = cat.ManagerVersion, Sha = cat.ManagerSha256.ToLowerInvariant() };
             if (cat.ManagerSeries < Program.Series) return null;
             if (cat.ManagerSeries > Program.Series) return p;
             int c = Core.CompareVersions(cat.ManagerVersion, myVersion);
             if (c > 0) return p;
             if (c < 0) return null;
-            if (string.IsNullOrEmpty(mySha) || string.Equals(mySha, cat.ManagerSha256, StringComparison.OrdinalIgnoreCase)) return null;
-            if (!string.IsNullOrEmpty(cat.ManagerBuild) && !string.IsNullOrEmpty(myBuild) && string.CompareOrdinal(cat.ManagerBuild, myBuild) <= 0) return null;
+            if (string.IsNullOrEmpty(mySha)) return null;
+            // 빌드 시각은 분까지라 같은 분에 다시 빌드한 다른 파일도 있다 — 목록 빌드가 분명히 앞일 때만 (더 옛 수정판) 건너뜀
+            if (!string.IsNullOrEmpty(cat.ManagerBuild) && !string.IsNullOrEmpty(myBuild) && string.CompareOrdinal(cat.ManagerBuild, myBuild) < 0) return null;
             p.To = cat.ManagerVersion + " (수정판)";
             return p;
         }
