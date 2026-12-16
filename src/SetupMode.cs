@@ -59,7 +59,7 @@ namespace CoreDot
 
         // ================================================================ 설치
         /// <param name="only">고른 항목 id (null 이면 전부). 창에서는 처음 체크 상태, /silent 에서는 설치할 것.</param>
-        public static int Run(bool silent, HashSet<string> only = null)
+        public static int Run(bool silent, HashSet<string> only = null, bool offline = false)
         {
             EnsureDataDir();   // 로그를 쓰기 전에 — 폴더 권한부터
             Core.LogFile = Path.Combine(Paths.DataDir, @"logs\install.log");
@@ -93,6 +93,19 @@ namespace CoreDot
                 CoreDot.Splash.CloseNow();
                 if (wait != null) wait.Close();
             }
+            // USB(오프라인) 설치: /offline 이거나 인터넷이 안 될 때 CoreDotOffline 폴더가 있으면 (관리자 창에서만 — Offline.cs)
+            if (offline || fetchError != null || (cat != null && cat.FromCache))
+            {
+                string why;
+                var oc = UseOffline(silent, offline, fetchError != null || (cat != null && cat.FromCache) ? null : cat, cat, out why);
+                if (oc != null) { cat = oc; fetchError = null; }
+                else if (offline)
+                {
+                    Core.Log("USB 설치 안 함: " + why);
+                    if (!silent && why != null) MessageBox.Show(why, "코어닷 관리센터 USB 설치", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                }
+            }
             if (fetchError != null)
             {
                 Core.Log("목록 실패: " + fetchError.Message);
@@ -110,6 +123,54 @@ namespace CoreDot
             }
             Application.Run(new SetupForm(steps));
             return 0;
+        }
+
+        // ---------------------------------------------------------------- USB(오프라인) 설치
+        public static OfflinePackage OfflinePkg;     // 이 설치 창에서 쓰는 USB 꾸러미 (서비스는 절대 안 씀)
+        public static ReleaseInfo OfflinePrinter;    // 코어닷프린터 — GitHub 최신(인터넷 됨) 또는 관리자가 받아들인 USB 판
+
+        /// <summary>USB 꾸러미를 찾아 믿을 수 있는 것을 고르고, 확인 안 된 것은 관리자에게 묻는다. 설치에 쓸 목록, 안 쓰면 null.
+        /// online: 지금 GitHub 에서 받은 목록 (없으면 null) · cached: 이 PC 가 받아 둔 목록.</summary>
+        static CatalogData UseOffline(bool silent, bool asked, CatalogData online, CatalogData cached, out string why)
+        {
+            why = null;
+            var pkg = OfflinePackage.Find();
+            if (pkg == null) { why = "USB 설치 꾸러미(" + OfflinePackage.FolderName + " 폴더)를 찾지 못했습니다.\r\n이동식 드라이브의 맨 위나 이 프로그램 옆에 두세요."; return null; }
+            Core.Log("USB 꾸러미: " + pkg.Root);
+            if (!asked)
+            {
+                if (silent) { why = "인터넷 안 됨 — 창 없는 설치는 /offline 을 붙여야 USB 를 씀"; return null; }
+                if (MessageBox.Show("인터넷에 연결되지 않습니다.\r\nUSB 설치 꾸러미(" + pkg.Root + ")로 설치할까요?", "코어닷 관리센터 설치",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
+            }
+            if (cached == null) cached = Catalog.LoadCached();
+            var dec = pkg.Decide(online, online == null ? cached : null);
+            ReleaseInfo latest = null;
+            if (online != null) { try { latest = Core.GetLatestPrinter(); } catch (Exception e) { Core.Log("코어닷프린터 확인 실패: " + e.Message); } }
+            bool printerOk;
+            var pr = pkg.PrinterFor(latest, out printerOk);
+
+            var unv = dec.Unverified;
+            foreach (var e in dec.Entries) Core.Log("  USB " + e.Trust + ": " + OfflinePackage.Describe(e) + (e.File != null ? " ← " + e.File : ""));
+            bool askPrinter = pr != null && !printerOk;
+            if (unv.Count > 0 || askPrinter)
+            {
+                var sb = new StringBuilder();
+                sb.Append("다음은 이 PC 가 GitHub 에서 받은 목록으로 확인할 수 없습니다 (인터넷이 안 되고, 이 PC 가 모르는 판).\r\n");
+                sb.Append("믿을 수 있는 사람이 만든 USB 일 때만 [예] 를 누르세요. [아니요] 면 확인된 것만 설치합니다.\r\n\r\n");
+                foreach (var e in unv) sb.Append("  · " + OfflinePackage.Describe(e) + "\r\n");
+                if (askPrinter) sb.Append("  · 코어닷프린터 " + pr.Tag + "  (SHA256 " + pr.Sha256.Substring(0, 16) + "…)\r\n");
+                bool yes = !silent && MessageBox.Show(sb.ToString(), "코어닷 관리센터 USB 설치 — 확인 안 된 파일", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                Core.Log("확인 안 된 USB 파일 " + (unv.Count + (askPrinter ? 1 : 0)) + "개: " + (yes ? "관리자가 받아들임" : "쓰지 않음"));
+                if (yes) { pkg.AcceptUnverified(dec); if (askPrinter) pkg.AllowPrinter(); }
+                else if (askPrinter) pr = null;
+            }
+            OfflinePkg = pkg;
+            OfflinePrinter = pr;
+            Downloader.LocalSource = pkg;
+            if (dec.Catalog.Items.Count == 0 && pr == null) { why = "USB 꾸러미에 설치할 수 있는 것이 없습니다."; OfflinePkg = null; Downloader.LocalSource = null; return null; }
+            return dec.Catalog;
         }
 
         /// <summary>고른 항목의 업데이트 방식을 저장한다 (설치 시작할 때).</summary>
@@ -434,9 +495,12 @@ namespace CoreDot
             // 사용자 권한의 관리센터가 exe 를 바꿀 수 있게 (Users = S-1-5-32-545)
             Engine.Run(Engine.Sys32("icacls.exe"), "\"" + Core.AppDir + "\" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q", 120000);
             var notes = new List<string>();
-            ReleaseInfo r;
-            try { r = Core.GetLatestPrinter(); }
-            catch (Exception e) { throw new Exception("GitHub 에 닿지 못했습니다 — 인터넷 연결 후 관리센터에서 다시 설치하세요 (" + e.Message + ")"); }
+            ReleaseInfo r = OfflinePkg != null ? OfflinePrinter : null;   // USB 설치: GitHub 최신 또는 관리자가 받아들인 USB 판
+            if (r == null)
+            {
+                try { r = Core.GetLatestPrinter(); }
+                catch (Exception e) { throw new Exception("GitHub 에 닿지 못했습니다 — 인터넷 연결 후 관리센터에서 다시 설치하세요 (" + e.Message + ")"); }
+            }
             if (Core.IsUpToDate(r))
             {
                 notes.Add("이미 최신 (" + r.Tag + ")");

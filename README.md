@@ -36,7 +36,7 @@ Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe
   - 설치 안 한 것 · 목록에 새로 추가된 것은 알리지 않습니다 — 관리센터 창에서 [설치] 하면 그때부터 자동 업데이트 대상
 - **관리자 확인 없이 설치**: 설치는 SYSTEM 권한의 작업(`\CoreDot\Installer`)이 합니다
 - **스스로 업데이트**: 관리센터 새 판도 같은 방식으로 저절로 바뀝니다
-- 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더 · **로그 내보내기** (바탕 화면에 zip — 관리센터 · 서비스 · 코어닷프린터 로그, 판 기록, 목록, 설정, PC 정보 · 프린터 · 디스크. 토큰 · 연결 키 · 비밀번호는 \*\*\* 로 가림)
+- 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더 · **[USB 에서 설치]** · **로그 내보내기** (바탕 화면에 zip — 관리센터 · 서비스 · 코어닷프린터 로그, 판 기록, 목록, 설정, PC 정보 · 프린터 · 디스크. 토큰 · 연결 키 · 비밀번호는 \*\*\* 로 가림)
 - 창 위에 **PC 이름 · Windows 판 · 랜 IP**
 - **코어닷프린터 [앞 판으로]**: 업데이트 때마다 바꾸기 전 exe 를 `CoreDotPrinter.prev.exe` 로 두고(판 · SHA256 은 `version.txt` 의 `prev_tag` · `prev_sha256`) 되돌릴 수 있습니다. 되돌린 뒤 업데이트 방식은 '업데이트 안 함' — 다시 새 판을 받으려면 [자동 업데이트]. 자동 업데이트로 다시 켠 새 판이 60초 안에 꺼지면 저절로 앞 판으로 되돌립니다
 - **[키오스크 설정]** (항목마다 지금 상태 · 경고 · [되돌리기]):
@@ -46,7 +46,29 @@ Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe
   - 자동 로그인 — [켜기] 는 관리센터를 관리자 확인(UAC)을 받아 `--autologon` 으로 한 번 띄우고, 그 창에 적은 비밀번호를 그 프로세스가 확인(LogonUser) 뒤 `LsaStorePrivateData("DefaultPassword")` 로 바로 넣습니다 (요청 파일 · 명령줄 · 로그를 거치지 않음, 평문 `Winlogon\DefaultPassword` 는 지움). 끄기는 서비스가 LSA 비밀까지 지웁니다
   - 코어닷프린터 중앙 주소 — 코어닷프린터 설정(`%LOCALAPPDATA%\CoreDotPrinter\config.json`, 못 쓰는 PC 는 exe 옆)의 `central_url` 한 칸만 고칩니다 (나머지는 글자 그대로, 고치기 전 사본 `config.json.manager.bak`). 켜져 있으면 닫고 저장한 뒤 다시 켭니다
   - 서비스는 `.kio` 요청 파일의 `action: kiosk` 와 정해 둔 id(`power.set` · `power.undo` · `wu.set` · `wu.undo` · `wupause.set` · `wupause.undo` · `autologon.undo`) 하나만 받습니다. 바꾸기 전 값은 `ProgramData\CoreDot\kiosk-backup.json` (관리자만 쓰기)
+- **받기**: 받기 전에 디스크 공간을 봅니다 (파일 크기 × 2 + 500MB — 받을 드라이브와 ProgramData 드라이브). 끊기면 2 · 5 · 15초 쉬고
+  이어서 3번 더 (HTTP Range — GitHub 릴리스도 됨), 다음에 다시 받을 때도 받다 만 `.part` 에서 이어 받습니다. 끝나면 SHA256 확인, 틀리면 지움
+- **시계 맞추기**: 하루 한 번 서비스가 w32time 을 '자동' · 켜기, NTP 서버 `time.windows.com` · `time.google.com`, `w32tm /resync`
+  (도메인 PC 는 서버 설정을 건드리지 않음). 관리센터 창 위쪽 줄에 시계 차이 (1분 넘으면 주황)
 - 제거: 제어판 › 프로그램 › **코어닷 관리센터** (드라이버 · 프로그램 · 코어닷프린터는 남김)
+
+## 인터넷이 안 되는 곳: USB 설치
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\make-offline.ps1 -Out E:\     # E:\CoreDotOffline (GitHub main 의 catalog.json 기준)
+#   -Items idp-smart32,dotnet-desktop-9   일부만 · -NoPrinter   코어닷프린터 빼기 · -Catalog <파일>   다른 목록
+```
+
+`CoreDotOffline\` = `catalog.json` · `packages\<파일>` (catalog 의 url 이름 그대로) · `CoreDotSetup.exe` · `CoreDotPrinter-<tag>.exe` + `printer.json {tag, sha256, size}`.
+모든 파일은 만들 때 SHA256 을 확인합니다. 키오스크에서 USB 의 `CoreDotOffline\CoreDotSetup.exe` 를 실행하거나 관리센터 **[USB 에서 설치]** →
+관리자 확인. 처음 설치 중 인터넷이 안 되면 USB 꾸러미(이동식 드라이브 맨 위 또는 exe 옆)를 쓸지 묻습니다. 창 없이: `--setup /silent /offline`.
+
+USB 를 꽂은 사람이 아무 목록이나 넣을 수 있으므로:
+- **SYSTEM 서비스는 USB 를 절대 보지 않습니다.** 관리자가 직접 연(UAC) 설치 창에서만 씁니다. 받아 둔 목록(`ProgramData\CoreDot\catalog.json`)도 USB 목록으로 덮어쓰지 않습니다
+- 인터넷이 되면 GitHub 목록이 기준 — USB 파일은 그 SHA256 과 같을 때만 '받기 대신 복사' (USB 목록은 쓰지 않음)
+- 인터넷이 안 되면 이 PC 가 전에 GitHub 에서 받아 둔 목록과 id · SHA256 · 크기가 같은 항목만 '확인됨'. 나머지(새 PC · 다른 판 · 코어닷프린터)는
+  관리자에게 이름 · SHA256 을 보여 주고 **[예]** 를 받아야 설치 (기본은 [아니요], `/silent` 는 확인된 것만). 관리센터 자신은 USB 목록으로 바꾸지 않습니다
+- 파일은 복사한 뒤 SHA256 을 다시 확인하고 SYSTEM · 관리자만 쓰는 cache 에서 실행합니다
 
 ## 프로그램 추가 · 업데이트 (관리자용)
 
@@ -103,6 +125,12 @@ powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Notes "바�
 git commit catalog.json; git push   # → 모든 PC 의 관리센터가 새 판으로
 ```
 
+**코드서명** (지금은 인증서 없음 — 건너뜀): `build.ps1` 이 인증서가 있으면 signtool 로 서명 · RFC 3161 타임스탬프 (`tools\sign.ps1`).
+- `$env:CODESIGN_PFX` (+ `$env:CODESIGN_PASSWORD`) 또는 `$env:CODESIGN_THUMBPRINT` (CurrentUser\My · LocalMachine\My 의 인증서 지문)
+- 타임스탬프 `$env:CODESIGN_TIMESTAMP_URL` (기본 `http://timestamp.digicert.com`), signtool 은 `$env:SIGNTOOL` · PATH · Windows SDK 에서 찾음
+- **한 번 서명한 판을 내면 계속 서명해야 합니다**: 서명된 관리센터는 서명이 없거나 · 유효하지 않거나 · 서명자(인증서 주체)가 다른 새 판으로 스스로
+  바꾸지 않습니다. `publish-manager.ps1` 이 catalog.json 의 `manager.signed` · `signer` 를 적고, 서명 판 다음에 서명 없는 · 다른 서명자 판을 내려 하면 멈춥니다
+
 ## 구조
 
 ```
@@ -116,8 +144,13 @@ src\Common.cs      공용 (로그 · HTTP · 해시 · 코어닷프린터 업데
 src\Kiosk.cs       키오스크 설정 (절전 · 업데이트 · 알림 · 자동 로그인 — 계획 · 서비스 동작 · LSA)
 src\KioskUI.cs     키오스크 설정 창 · 자동 로그인 창 (--autologon)
 src\PrinterExtras.cs  코어닷프린터 앞 판 · 중앙 주소, 로그 내보내기, PC 정보
+src\Download.cs    받기 — 디스크 공간 · 이어 받기 · 다시 시도 · SHA256 · USB 에서 복사
+src\Offline.cs     USB(오프라인) 꾸러미 찾기 · 믿을 수 있나 판단
+src\TimeSync.cs    시계 맞추기 (서비스) · 시계 차이 재기
+src\Signing.cs     Authenticode 서명자 확인 (스스로 업데이트)
+src\Summary.cs     이 PC 요약 (summary.json · status.json) — 코어닷프린터가 중앙으로
 build.ps1          → dist\CoreDotSetup.exe (윈도우 기본 .NET Framework 4 csc, 설치할 것 없음)
-tools\             publish-packages · publish-manager · export-drivers
+tools\             publish-packages · publish-manager · export-drivers · make-offline · sign
 ```
 
 설치된 PC 에서:
@@ -127,7 +160,26 @@ tools\             publish-packages · publish-manager · export-drivers
 | `C:\Program Files\CoreDot\CoreDotManager.exe` | 관리센터 | 관리자만 쓰기 |
 | `C:\ProgramData\CoreDot\` | 목록 · 받은 설치 파일 · 서비스 로그 | SYSTEM · 관리자만 쓰기 |
 | `C:\ProgramData\CoreDot\requests\` | 관리센터 → 서비스 '이것 설치해 줘' (id 만) | 사용자 쓰기 |
+| `C:\ProgramData\CoreDot\status.json` · `summary.json` | 서비스 상태 · 이 PC 요약 (아래) | SYSTEM 만 쓰기, 사용자 읽기 |
 | `C:\CoreDotPrinter\` | 코어닷프린터 exe (사용자 권한으로 교체) | 사용자 쓰기 |
 | 작업 스케줄러 `\CoreDot\Installer` · `\CoreDot\Check` | 설치(SYSTEM) · 확인(로그인 사용자) | |
 
 보안: 서비스는 사용자에게서 **항목 id 만** 받고, 목록 · 파일은 직접 GitHub 에서 받아 SHA256 을 확인한 뒤 SYSTEM 만 쓸 수 있는 폴더에서 실행합니다.
+
+### 이 PC 요약 (코어닷프린터 → 중앙)
+
+서비스(SYSTEM)가 직접 만들어 `C:\ProgramData\CoreDot\summary.json` 에 쓰고, 같은 필드를 `status.json` 위에도 덧붙입니다 (기존 `request` · `done` ·
+`reboot` · `error` · `items{id:{state,message}}` 는 그대로, `items[id]` 에 `name` · `version`(목표 판) 추가). 자동 확인(3시간마다)이 끝나면 고정
+동작 `status` 를 부탁할 뿐 값은 넘기지 않고, 설치 요청이 끝날 때마다도 새로 씁니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `manager_version` | 관리센터 판 |
+| `checked_at` | 만든 때 (ISO UTC, `2026-12-17T03:00:00Z`) |
+| `check_result` | `ok` · `update` (깔린 것 중 새 판 있음) · `error` (목록 못 받음 · 마지막 설치 실패) · `running` (설치 중) — `check_error` 에 이유 |
+| `pending_reboot` | Windows 재부팅 대기 또는 우리 설치가 재부팅을 요구한 뒤 아직 안 함 |
+| `disk_free_gb` | ProgramData 드라이브 빈 공간 (못 읽으면 -1) |
+| `clock_offset_s` | 시계 차이 초 (양수 = PC 가 빠름), 못 재면 null |
+| `inventory` | `{id: {name, version(깔린 판·없으면 null), latest, state: ok·update·missing·error, message?}}` — catalog 항목 · `manager` · `coredotprinter` |
+
+`_errors` · `_reboot_at` (밑줄)은 서비스 내부용입니다.

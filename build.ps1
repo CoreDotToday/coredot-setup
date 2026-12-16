@@ -22,5 +22,8 @@ $cargs = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/code
            "/win32manifest:$(Join-Path $src 'app.manifest')", "/out:$out") + $refs + $res + $files
 & $csc @cargs
 if ($LASTEXITCODE -ne 0) { throw '컴파일 실패' }
+# 코드서명 — 인증서(CODESIGN_PFX · CODESIGN_THUMBPRINT)가 있을 때만, 없으면 건너뜀 (tools\sign.ps1)
+. (Join-Path $root 'tools\sign.ps1')
+$signed = Invoke-CodeSign $out
 $ver = [regex]::Match((Get-Content (Join-Path $src 'Program.cs') -Raw -Encoding UTF8), 'Version = "([^"]+)"').Groups[1].Value
-Write-Host ("완료: {0}  ({1:N0} KB, 관리센터 {2})" -f $out, ((Get-Item $out).Length / 1KB), $ver)
+Write-Host ("완료: {0}  ({1:N0} KB, 관리센터 {2}{3})" -f $out, ((Get-Item $out).Length / 1KB), $ver, $(if ($signed) { ', 서명됨' } else { ', 서명 없음' }))

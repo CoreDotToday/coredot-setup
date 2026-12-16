@@ -598,6 +598,9 @@ namespace CoreDot
             if (string.IsNullOrEmpty(cat.ManagerUrl) || string.IsNullOrEmpty(cat.ManagerSha256))
                 throw new Exception("목록에 관리센터 파일 정보가 없습니다.");
             string file = Fetch("manager", cat.ManagerUrl, cat.ManagerSize, cat.ManagerSha256, "CoreDotManager-" + SafeName(cat.ManagerVersion) + ".exe");
+            // 지금 관리센터가 코드서명되어 있으면 새 판도 같은 서명자여야 한다 (Signing.cs) — 아니면 지우고 실패
+            try { Signing.EnsureSameSigner(SetupMode.SelfPath(), file); }
+            catch { Core.TryDelete(file); throw; }
             Say("manager", "installing", "관리센터 바꾸는 중");
             ReplaceManager(file);
             try { SetupMode.WriteUninstallEntry(cat.ManagerVersion); } catch (Exception e) { Core.Log("제어판 판 번호 갱신 실패: " + e.Message); }
@@ -735,6 +738,12 @@ namespace CoreDot
                         Array.Sort(files, delegate(string a, string b) { return File.GetCreationTimeUtc(a).CompareTo(File.GetCreationTimeUtc(b)); });
                         foreach (var f in files) { Handle(f); if (handedOff) break; }
                     }
+                    // 하루에 한 번 시계 맞추기 — 요청을 다 처리한 뒤 (설치를 늦추지 않게). 새 판으로 넘겼으면 새 판이 한다
+                    if (!handedOff && TimeSync.Due())
+                    {
+                        try { TimeSync.Run(); Summary.SetClockOffset(TimeSync.LastOffset()); RefreshStatusSummary(); }
+                        catch (Exception e) { Core.Log("시계 맞추기 실패: " + e.Message); }
+                    }
                 }
                 finally { try { m.ReleaseMutex(); } catch { } }
             }
@@ -779,6 +788,23 @@ namespace CoreDot
             if (arr != null) foreach (object o in arr) if (o != null) ids.Add(o.ToString());
             Core.Log("==== 요청 " + rid + " " + action + " [" + string.Join(", ", ids.ToArray()) + "]");
 
+            // 시계 맞추기 · 요약 새로 고침 — 동작 이름만 받는다 (ids 는 비어 있어야). status.json 의 요청 칸(request · done · items)은
+            // 건드리지 않는다: 관리센터 창이 기다리는 다른 요청의 '끝' 을 덮어쓰지 않게 요약 필드만 고쳐 쓴다.
+            if (action == "timesync" || action == "status")
+            {
+                string why = UninstallLogic.ValidateRequest(action, ids);
+                if (why != null) { Core.Log("요청 거부 " + rid + ": " + why); return; }
+                try
+                {
+                    if (action == "timesync") { TimeSync.Run(); Summary.SetClockOffset(TimeSync.LastOffset()); }
+                    else Summary.Refresh(null);
+                }
+                catch (Exception e) { Core.Log(action + " 실패: " + e); }
+                RefreshStatusSummary();
+                Core.Log("==== 요청 " + rid + " 끝");
+                return;
+            }
+
             var status = new Dictionary<string, object>();
             var items = new Dictionary<string, object>();
             status["request"] = rid;
@@ -797,6 +823,7 @@ namespace CoreDot
                 // 사용자 쪽에서 온 것은 action 과 id 뿐 — 아는 action · id 모양이 아니면 아무것도 하지 않는다
                 string bad = UninstallLogic.ValidateRequest(action, ids);
                 if (bad != null) { Core.Log("요청 거부 " + rid + ": " + bad); throw new Exception(bad); }
+                Summary.MarkRunning();
                 if (action == "clear-spool")
                 {
                     Engine.ClearSpooler();
@@ -810,6 +837,7 @@ namespace CoreDot
                 else if (action == "uninstall")
                 {
                     var cat = Catalog.Fetch();
+                    statusCat = cat;
                     var engine = new Engine();
                     engine.Report = delegate(string id, string state, string msg)
                     {
@@ -822,6 +850,7 @@ namespace CoreDot
                 else   // install · ensure
                 {
                     var cat = Catalog.Fetch();
+                    statusCat = cat;
                     var engine = new Engine();
                     engine.SkipIfCurrent = req.ContainsKey("auto") && req["auto"] is bool && (bool)req["auto"];
                     engine.Report = delegate(string id, string state, string msg)
@@ -857,7 +886,55 @@ namespace CoreDot
             }
             status["done"] = true;
             WriteStatus(status);
+            // 끝난 뒤 요약을 새로 (창은 이미 '끝' 을 봤다 — 요약 필드만 덧붙여 다시 쓴다)
+            try
+            {
+                lock (statusLock) Summary.RecordResults(items, status["reboot"] is bool && (bool)status["reboot"]);
+                Summary.Refresh(statusCat);
+                WriteStatus(status);
+            }
+            catch (Exception e) { Core.Log("요약 새로 고침 실패: " + e.Message); }
             Core.Log("==== 요청 " + rid + " 끝");
+        }
+
+        static CatalogData statusCat;   // 지금 요청이 쓴 목록 — status.json 의 items 에 이름 · 판을 덧붙일 때
+
+        /// <summary>status.json 을 (SYSTEM 이 쓴 그대로) 읽어 요약 필드만 새로 덧붙여 다시 쓴다. 없으면 빈 상태로 만든다.</summary>
+        static void RefreshStatusSummary()
+        {
+            Dictionary<string, object> st = null;
+            try { if (File.Exists(Paths.Status)) st = Core.ParseJson(File.ReadAllText(Paths.Status, Encoding.UTF8)); }
+            catch (Exception e) { Core.Log("상태 읽기 실패: " + e.Message); }
+            if (st == null)
+            {
+                st = new Dictionary<string, object>();
+                st["done"] = true;
+                st["reboot"] = false;
+                st["items"] = new Dictionary<string, object>();
+            }
+            WriteStatus(st);
+        }
+
+        /// <summary>items[id] 에 name · version(목표 판)을 덧붙인다 (코어닷프린터 V2 가 중앙으로 보낼 때 읽는다).</summary>
+        static void AddNames(Dictionary<string, object> status)
+        {
+            var items = status.ContainsKey("items") ? status["items"] as Dictionary<string, object> : null;
+            if (items == null) return;
+            var cat = statusCat;
+            foreach (var kv in items)
+            {
+                var d = kv.Value as Dictionary<string, object>;
+                if (d == null || d.ContainsKey("name")) continue;
+                if (kv.Key == "manager") { d["name"] = "코어닷 관리센터"; d["version"] = cat == null ? null : cat.ManagerVersion; }
+                else if (kv.Key == "coredotprinter") { d["name"] = "코어닷프린터"; d["version"] = null; }
+                else
+                {
+                    var it = cat == null ? null : cat.Find(kv.Key);
+                    if (it == null) continue;
+                    d["name"] = it.Name;
+                    d["version"] = it.Version;
+                }
+            }
         }
 
         /// <summary>같은 요청 번호로 남은 항목을 다시 적고 작업을 한 번 더 부른다 — 작업 설정이 '줄 세우기' 라 지금 것이
@@ -905,6 +982,8 @@ namespace CoreDot
             {
                 try
                 {
+                    AddNames(status);
+                    Summary.MergeInto(status);
                     string tmp = Paths.Status + ".tmp";
                     File.WriteAllText(tmp, Core.ToJson(status), Encoding.UTF8);
                     if (File.Exists(Paths.Status)) File.Replace(tmp, Paths.Status, null);
