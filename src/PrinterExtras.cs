@@ -387,7 +387,7 @@ namespace CoreDot
             sb.AppendLine("사용자: " + Environment.UserName);
             sb.AppendLine("Windows: " + PcInfo.Windows() + " (" + Environment.OSVersion.Version + ", " + (Environment.Is64BitOperatingSystem ? "64비트" : "32비트") + ")");
             sb.AppendLine("IP: " + (PcInfo.LanIp() ?? "없음"));
-            sb.AppendLine("관리센터: " + Program.Version);
+            sb.AppendLine("관리센터: " + Program.VersionLabel);
             try { sb.AppendLine("코어닷프린터: " + (Core.InstalledVersion() ?? "설치 안 됨") + (PrinterRollback.PrevTag() != null ? " (이전 버전 " + PrinterRollback.PrevTag() + " 있음)" : "")); } catch { }
             sb.AppendLine();
             sb.AppendLine("[디스크]");

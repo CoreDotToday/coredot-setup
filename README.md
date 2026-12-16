@@ -2,12 +2,25 @@
 
 키오스크 PC 에 필요한 **프린터 드라이버 · 프로그램 · 코어닷프린터를 한 번에 설치하고, 이후 업데이트와 새 프로그램까지 알아서 챙기는** 설치기 겸 관리 프로그램입니다.
 
-## 새 PC 에 설치
+## 새로 설치 (새 PC · 예전 설치를 걷어 내고)
 
-1. **[CoreDotSetup.exe 받기](https://github.com/CoreDotToday/coredot-setup/releases/latest/download/CoreDotSetup.exe)** (로그인 필요 없음)
-2. 실행 → 관리자 확인 [예] → 설치할 것 고르기 → **[설치]**
+예전 코어닷프린트 · 중앙제어 · 관리센터(옛 번호 1.0.0~1.0.7)가 깔린 PC 는 먼저 1번으로 정리합니다. 처음 쓰는 PC 는 2번부터.
+
+1. **예전 설치 정리** — [CoreDotCleanup.ps1 받기](https://github.com/CoreDotToday/coredot-setup/releases/latest/download/CoreDotCleanup.ps1) (저장소의 [`tools/정리.ps1`](tools/정리.ps1) 과 같은 파일)
+   - 시작 단추 오른쪽 클릭 → **터미널(관리자)** 또는 **Windows PowerShell(관리자)** →
+     `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\CoreDotCleanup.ps1"`
+   - 지울 것 · 남길 것을 다 보여 주고 **[Y/N]** 을 한 번 묻습니다. 먼저 보기만: 끝에 `-WhatIf`
+   - 지움: 코어닷프린트 · 중앙(central.exe) 끄기, 관리센터 제거(그 제거 창에서 [예]), 예약 작업 `\CoreDot\`,
+     `C:\CoreDotPrinter\CoreDotPrinter.exe` (+ .bak · .prev.exe · .download · version.txt), `중앙제어\central.exe` · `central.exe.json`,
+     CoreDotPrinter.exe 자동 실행(HKCU · HKLM), 바탕 화면 · 시작 메뉴 바로 가기, `%LOCALAPPDATA%\CoreDotPrinter\<판 번호>` 옛 풀린 폴더
+   - 남김: `%LOCALAPPDATA%\CoreDotPrinter` (설정 · 보낼 줄 · 날짜별 매수 · 로그), `%LOCALAPPDATA%\CoreDotKiosk`,
+     `C:\CoreDotPrinter\중앙제어\데이터` (중앙 데이터 폴더 전부), `C:\CoreDotPrinter\config.json`, 프린터 드라이버 전부
+   - 코어닷프린트에 아직 중앙에 못 보낸 장이 있으면 먼저 알려 줍니다 (보낼 줄은 남으므로 새로 깐 코어닷프린트가 이어서 보냄)
+2. **[CoreDotSetup.exe 받기](https://github.com/CoreDotToday/coredot-setup/releases/latest/download/CoreDotSetup.exe)** (로그인 필요 없음)
+3. 실행 → 관리자 확인 [예] → 설치할 것 고르기 → **[설치]**
    - 코드서명이 없어 처음엔 파란 경고가 뜰 수 있습니다: [추가 정보] → [실행]
-3. 끝나면 바탕 화면에 **코어닷 관리센터** · **코어닷프린터** 가 생깁니다. 프린터 USB 는 설치 후에 꽂아도 됩니다.
+4. 끝나면 바탕 화면에 **코어닷 관리센터** · **코어닷프린터** 가 생깁니다. 프린터 USB 는 설치 후에 꽂아도 됩니다.
+   관리센터 창 위 제목 옆에 판과 빌드 시각이 보입니다 (예: `v1.0.0 · 12-17 21:30`)
 
 설치할 수 있는 것 — [`catalog.json`](catalog.json) 에 적힌 것 중 고른 것 (처음엔 전부 체크):
 
@@ -24,6 +37,17 @@
 
 Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe --setup /silent` (전부) · `--setup /silent /items:idp-smart32,coredotprinter` (적은 것만 — id 는 catalog.json, 코어닷프린터는 `coredotprinter`)
 
+## 판 번호 1.0.0 새 출발 (2026-12-17)
+
+관리센터 · 코어닷프린트 · 중앙을 모두 **1.0.0** 부터 다시 셉니다. 관리센터의 옛 릴리스 · 태그 v1.0.0~v1.0.7 은 지우고 새 v1.0.0 을 냅니다 (태그 v1.0.0 을 다시 씀).
+
+- 옛 번호와 새 번호를 숫자로 견주지 않습니다: catalog.json `manager.series` = **2** (새 번호). 새 관리센터(`Program.Series = 2`)는
+  `series` 가 없거나 1 인 목록(옛 1.0.7 이 적힌 것)을 '새 판' 으로 보지 않아 옛 판으로 내려 깔지 않습니다. 판이 더 낮은 목록도 절대 내리지 않습니다
+- 옛 번호 관리센터(1.0.7 등)는 새 1.0.0 을 '더 낮은 판' 으로 보아 스스로 바뀌지 않습니다 — 그런 PC 는 위 **새로 설치** 대로 정리 → 새로 설치
+- 작은 고침은 같은 판 번호로 다시 냅니다 (**수정판**, `publish-manager.ps1 -Patch`) — 깔린 관리센터는 파일(SHA-256)이 다르면 스스로 바꿉니다.
+  어느 빌드인지는 창 위 · 시작 화면 · 설치 창의 `v1.0.0 · 12-17 21:30` 과 summary.json 의 `manager_build` 로 봅니다
+- 코어닷프린트의 판(태그)은 파일 SHA-256 으로 견주므로(새 판 · 수정판 모두) 번호가 낮아져도 그대로 업데이트됩니다. 드라이버 · 프로그램 항목의 판은 바뀌지 않습니다
+
 ## 설치 후: 코어닷 관리센터
 
 - **한 창에서 관리**: 항목마다 설치된 판 · 프린터 연결 상태 · [열기] [인쇄 설정] [다시 설치] [삭제] · 제조사 도구 버튼
@@ -35,7 +59,8 @@ Windows 10 / 11 64비트, 인터넷 필요. 창 없이 설치: `CoreDotSetup.exe
   - 항목마다 자동 업데이트 · 알림만 · 업데이트 안 함 을 고릅니다. 알림 창은 하루에 한 번만 뜹니다
   - 설치 안 한 것 · 목록에 새로 추가된 것은 알리지 않습니다 — 관리센터 창에서 [설치] 하면 그때부터 자동 업데이트 대상
 - **관리자 확인 없이 설치**: 설치는 SYSTEM 권한의 작업(`\CoreDot\Installer`)이 합니다
-- **스스로 업데이트**: 관리센터 새 판도 같은 방식으로 저절로 바뀝니다
+- **스스로 업데이트**: 관리센터 새 판도 같은 방식으로 저절로 바뀝니다. 같은 판 번호로 다시 낸 **수정판**(catalog.json 의 판은 같고
+  `sha256` 이 다름)도 '1.0.0 (수정판)' 으로 바뀝니다 — 목록의 `build` 가 이 PC 의 빌드보다 앞이면 내리지 않고, 같은 파일로 3번 실패하면 하루 쉽니다
 - 문제 해결: 인쇄 대기열 비우기 · 프린터 설정 · 로그 폴더 · **[USB 에서 설치]** · **로그 내보내기** (바탕 화면에 zip — 관리센터 · 서비스 · 코어닷프린터 로그, 판 기록, 목록, 설정, PC 정보 · 프린터 · 디스크. 토큰 · 연결 키 · 비밀번호는 \*\*\* 로 가림)
 - 창 위에 **PC 이름 · Windows 판 · 랜 IP**
 - **코어닷프린터 [이전 버전으로]**: 업데이트 때마다 바꾸기 전 exe 를 `CoreDotPrinter.prev.exe` 로 두고(판 · SHA256 은 `version.txt` 의 `prev_tag` · `prev_sha256`) 되돌릴 수 있습니다. 되돌리면 문제 있던 파일의 SHA256 을 `version.txt` 의 `rolled_back_sha256` 에 적고 업데이트 방식은 그대로 둡니다 — 자동 확인 · 관리센터는 최신 릴리스 파일의 SHA256 이 그것과 같을 때만 건너뛰고(창에 '새 버전 … 건너뜀'), 다른 파일(고친 판)이 나오면 그 표를 지우고 평소처럼 업데이트합니다. 자동 업데이트로 다시 켠 새 버전이 60초 안에 꺼지면 저절로 이전 버전으로 되돌립니다 (같은 방식)
@@ -87,18 +112,18 @@ powershell -ExecutionPolicy Bypass -File tools\publish-packages.ps1 -Upload
 `catalog.json` 항목 예시:
 
 ```json
-{ "id": "logitune", "name": "Logi Tune", "kind": "exe",   // "app" 은 exe 와 같지만 관리센터 1.0.5 이하에는 안 보임
-                                                         //  (아래 1.0.6+ 기능이 꼭 필요한 항목은 app 으로 — 옛 판이 잘못 깔지 않게)
+{ "id": "logitune", "name": "Logi Tune", "kind": "exe",   // "app" 은 exe 와 같지만 옛 번호 관리센터 1.0.5 이하에는 안 보임
+                                                         //  (아래 옛 번호 1.0.6+ 기능이 꼭 필요한 항목은 app 으로 — 옛 판이 잘못 깔지 않게)
   "source": "extras/LogiTuneInstall.exe",
   "args": "/quiet /norestart",            // 창 없이 설치하는 인자 (설치 파일 종류마다 다름)
   "detect": "Logi Tune",                  // 제어판 프로그램 목록(HKLM, 숨은 항목 제외)에 보이는 이름 (설치 여부 · 판 확인)
                                           //  * 는 아무 글자나 (예: "Evolis Premium Suite 2*", "Microsoft Windows Desktop Runtime - 9.* (x64)")
   "uninstallFirst": { "path": "...\\unins000.exe", "args": "/VERYSILENT" },  // (선택) 깔려 있으면 설치 전에 옛 판을 조용히 지움 —
-                                          //  설치 프로그램이 옛 판 제거 창을 띄워 멈추는 경우 (예: SMART Utility) (관리센터 1.0.6+)
+                                          //  설치 프로그램이 옛 판 제거 창을 띄워 멈추는 경우 (예: SMART Utility) (옛 번호 1.0.6+ · 새 번호 1.0.0 부터는 모두)
   "rebootCodes": [500],                   // (선택) '설치됨 · 재부팅 필요' 로 볼 종료 코드 — 3010 · 1641 은 기본
-  "requires": ["dotnet-desktop-9"],       // (선택) 먼저 깔려 있어야 하는 항목 id — 없으면 저절로 먼저 설치 (관리센터 1.0.6+)
+  "requires": ["dotnet-desktop-9"],       // (선택) 먼저 깔려 있어야 하는 항목 id — 없으면 저절로 먼저 설치 (옛 번호 1.0.6+ · 새 번호 1.0.0 부터는 모두)
   "children": [{ "process": "SMART_Agent-Setup",   // (선택) 설치 프로그램이 조용히 옵션 없이 띄우는 하위 설치 프로그램 —
-                 "args": "/VERYSILENT ..." }],     //  뜨면 복사해 두고 창을 닫은 뒤 이 인자로 다시 실행 (관리센터 1.0.6+)
+                 "args": "/VERYSILENT ..." }],     //  뜨면 복사해 두고 창을 닫은 뒤 이 인자로 다시 실행 (옛 번호 1.0.6+ · 새 번호 1.0.0 부터는 모두)
   "autostart": { "name": "SMART Agent", "path": "...",
                  "startupLink": "SMART Agent" },   // (선택) 사용자 '시작 프로그램' 폴더의 이 바로 가기는 지움 (HKLM Run 과 겹치지 않게)
   "open": "%ProgramFiles%\\Logitech\\LogiTune\\LogiTune.exe" }
@@ -109,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File tools\publish-packages.ps1 -Upload
   "printers": ["EPSON L8050 Series"],     // 인쇄 드라이버 이름 (상태 표시 · 인쇄 설정 버튼)
   "tools": [{ "label": "도구", "path": "..." }],
   "autostart": { "name": "Watchman",       // (선택) 로그인 때 켤 프로그램 — HKLM Run 에 적고, 설치 직후 사용자 화면에도 켬
-                 "path": "%WINDIR%\\System32\\Watchman.exe" },    //  파일이 없으면 건너뜀 · 설치할 때마다 다시 맞춤 (관리센터 1.0.6+)
+                 "path": "%WINDIR%\\System32\\Watchman.exe" },    //  파일이 없으면 건너뜀 · 설치할 때마다 다시 맞춤 (옛 번호 1.0.6+ · 새 번호 1.0.0 부터는 모두)
   "wow64": ["Watchman.exe", "watch.dll", "cardprinter_*.prn"],      // (선택) System32 에 들어간 32비트 파일을 SysWOW64 에도 복사 —
                                                                      //  32비트 도구가 "watch.dll 이 없어서…" 로 멈추지 않게 (* 가능)
   "restart": [{ "path": "...", "args": "--tray" }] }                // (선택) 업데이트 전에 닫고 끝나면 다시 켤 프로그램 (없으면 autostart · open)
@@ -120,10 +145,18 @@ powershell -ExecutionPolicy Bypass -File tools\publish-packages.ps1 -Upload
 ### 관리센터 새 판 내기
 
 ```powershell
-# src\Program.cs 의 Version 을 올린 뒤
+# 새 판: src\Program.cs 의 Version 을 올린 뒤 → 릴리스 v<판> 을 --latest 로 만들고 CoreDotSetup.exe · CoreDotCleanup.ps1(tools\정리.ps1) 를 올림
 powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Notes "바뀐 점"
-git commit catalog.json; git push   # → 모든 PC 의 관리센터가 새 판으로
+# 수정판: 판 번호 그대로 → 있는 릴리스의 CoreDotSetup.exe 를 바꿔 올리고(--clobber) 본문 끝에 '수정판 <때> (빌드 <빌드>): <고친 점>'
+powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Patch -Notes "고친 점"
+git commit catalog.json; git push   # 직접 — 스크립트는 푸시하지 않음. → 모든 PC 의 관리센터가 새 판 · 수정판으로
 ```
+
+- 빌드(`build.ps1`)는 빌드 시각을 `src\BuildInfo.cs` (git 에 안 올림)에 적습니다. 없으면 `src\BuildStamp.cs` 가 빈 값으로 컴파일됩니다
+- 올린 뒤 GitHub 의 파일 SHA-256(asset digest)을 이 빌드와 견주고, 맞을 때만 catalog.json 의 `manager` (`version` · `url` · `sha256` · `size` ·
+  `series` · `build` · `signed`)를 고칩니다. `-Patch` 는 catalog.json 이 이미 같은 판 · 같은 series 로 그 릴리스를 가리킬 때만 됩니다
+- gh 가 PATH 에 없으면 `C:\Program Files\GitHub CLI\gh.exe` 를 씁니다
+- 판 번호를 새로 시작하는 첫 v1.0.0 은 옛 v1.0.0~v1.0.7 릴리스 · 태그를 GitHub 에서 지운 뒤 `-Patch` 없이 냅니다
 
 **코드서명** (지금은 인증서 없음 — 건너뜀): `build.ps1` 이 인증서가 있으면 signtool 로 서명 · RFC 3161 타임스탬프 (`tools\sign.ps1`).
 - `$env:CODESIGN_PFX` (+ `$env:CODESIGN_PASSWORD`) 또는 `$env:CODESIGN_THUMBPRINT` (CurrentUser\My · LocalMachine\My 의 인증서 지문)
@@ -149,8 +182,9 @@ src\Offline.cs     USB(오프라인) 꾸러미 찾기 · 믿을 수 있나 판�
 src\TimeSync.cs    시계 맞추기 (서비스) · 시계 차이 재기
 src\Signing.cs     Authenticode 서명자 확인 (스스로 업데이트)
 src\Summary.cs     이 PC 요약 (summary.json · status.json) — 코어닷프린터가 중앙으로
+src\BuildStamp.cs  빌드 시각 (build.ps1 이 만드는 src\BuildInfo.cs 가 채움 — git 에 안 올림)
 build.ps1          → dist\CoreDotSetup.exe (윈도우 기본 .NET Framework 4 csc, 설치할 것 없음)
-tools\             publish-packages · publish-manager · export-drivers · make-offline · sign
+tools\             publish-packages · publish-manager · export-drivers · make-offline · sign · 정리.ps1 (예전 설치 정리)
 ```
 
 설치된 PC 에서:
@@ -175,6 +209,7 @@ tools\             publish-packages · publish-manager · export-drivers · make
 | 필드 | 뜻 |
 |---|---|
 | `manager_version` | 관리센터 판 |
+| `manager_build` | 그 관리센터의 빌드 시각 `YYYY-MM-DD HH:MM` (같은 판의 수정판 구별, 모르면 `""`) |
 | `checked_at` | 만든 때 (ISO UTC, `2026-12-17T03:00:00Z`) |
 | `check_result` | `ok` · `update` (깔린 것 중 새 판 있음) · `error` (목록 못 받음 · 마지막 설치 실패) · `running` (설치 중) — `check_error` 에 이유 |
 | `pending_reboot` | Windows 재부팅 대기 또는 우리 설치가 재부팅을 요구한 뒤 아직 안 함 |

@@ -37,7 +37,7 @@ namespace CoreDot
                 if (IsOpen) return;
                 var r = UI.WorkArea;
                 Size size = PixelSize(UI.K, r.Width, r.Height);
-                var bmp = Compose(subtitle, "버전 " + Program.Version, size.Width, size.Height);
+                var bmp = Compose(subtitle, Program.VersionLabel, size.Width, size.Height);
                 form = new SplashForm(bmp);
                 shownAt = DateTime.Now;
                 form.Show();

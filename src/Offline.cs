@@ -162,6 +162,8 @@ namespace CoreDot
                 dec.Catalog.ManagerUrl = cached.ManagerUrl;
                 dec.Catalog.ManagerSha256 = cached.ManagerSha256;
                 dec.Catalog.ManagerSize = cached.ManagerSize;
+                dec.Catalog.ManagerSeries = cached.ManagerSeries;
+                dec.Catalog.ManagerBuild = cached.ManagerBuild;
             }
             if (usb == null) return dec;
             foreach (var it in usb.Items)

@@ -20,6 +20,7 @@ namespace CoreDot
     {
         public Action<string, string, string> Report;   // (id, state, message) — state: downloading/installing/done/error/skipped
         public bool NeedReboot;
+        public bool ManagerReplaced; // 이번에 관리센터 파일을 실제로 바꿨나 (바꿨을 때만 남은 항목을 새 관리센터로 넘긴다)
         public bool SkipIfCurrent;   // 자동 업데이트 요청: 이미 그 판 이상이면 다시 깔지 않는다 (프로그램을 닫고 다시 까는 일 없게)
         readonly HashSet<string> doneThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // requires 로 이미 깐 것
 
@@ -33,7 +34,7 @@ namespace CoreDot
         {
             try
             {
-                if (id == "manager") InstallManager(cat);
+                if (id == "manager") ManagerReplaced = InstallManager(cat);
                 else
                 {
                     var it = cat.Find(id);
@@ -593,10 +594,17 @@ namespace CoreDot
             catch { return null; }
         }
 
-        public void InstallManager(CatalogData cat)
+        /// <summary>관리센터를 목록의 파일로 바꾼다. 바꿀 것이 없으면 (옛 번호 목록 · 더 낮은 판 · 같은 파일 · 더 옛 수정판 —
+        /// Catalog.ManagerUpdate) 아무것도 안 하고 false. 서비스는 깔린 관리센터로 돌므로 Program.Version 이 깔린 판이다.</summary>
+        public bool InstallManager(CatalogData cat)
         {
             if (string.IsNullOrEmpty(cat.ManagerUrl) || string.IsNullOrEmpty(cat.ManagerSha256))
                 throw new Exception("목록에 관리센터 파일 정보가 없습니다.");
+            if (Catalog.ManagerUpdate(cat, Program.Version, Program.InstalledSha256(), BuildInfo.Build) == null)
+            {
+                Say("manager", "done", "이미 최신 (" + Program.VersionLabel + ")");
+                return false;
+            }
             string file = Fetch("manager", cat.ManagerUrl, cat.ManagerSize, cat.ManagerSha256, "CoreDotManager-" + SafeName(cat.ManagerVersion) + ".exe");
             // 지금 관리센터가 코드서명되어 있으면 새 판도 같은 서명자여야 한다 (Signing.cs) — 아니면 지우고 실패
             try { Signing.EnsureSameSigner(SetupMode.SelfPath(), file); }
@@ -605,6 +613,7 @@ namespace CoreDot
             ReplaceManager(file);
             try { SetupMode.WriteUninstallEntry(cat.ManagerVersion); } catch (Exception e) { Core.Log("제어판 판 번호 갱신 실패: " + e.Message); }
             Say("manager", "done", cat.ManagerVersion + " 설치 완료");
+            return true;
         }
 
         /// <summary>돌고 있는 exe 도 이름은 바꿀 수 있다 — 지금 것을 .old 로 밀어 두고 새 것을 넣는다 (.old 는 다음 실행 때 지움).</summary>
@@ -875,7 +884,7 @@ namespace CoreDot
                         string id = ids[i];
                         if (id == "coredotprinter") continue;   // 사용자 쪽에서 (앱을 사용자 화면에서 다시 켜야 해서)
                         bool ok = engine.Install(cat, id);
-                        if (id == "manager" && ok && i < ids.Count - 1)
+                        if (id == "manager" && ok && engine.ManagerReplaced && i < ids.Count - 1)
                         {
                             var rest = ids.GetRange(i + 1, ids.Count - i - 1);
                             if (HandOff(rid, rest, items, engine.NeedReboot || (status["reboot"] is bool && (bool)status["reboot"]), engine.SkipIfCurrent))

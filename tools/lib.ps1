@@ -3,6 +3,16 @@ $Repo = 'CoreDotToday/coredot-setup'
 $Root = Split-Path $PSScriptRoot -Parent
 $CatalogPath = Join-Path $Root 'catalog.json'
 
+# gh 가 PATH 에 없으면 (설치만 하고 새 창을 안 연 경우 등) 기본 설치 자리를 쓴다
+if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
+    $ghExe = Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'
+    if (Test-Path $ghExe) { Set-Alias gh $ghExe -Scope Script }
+}
+# gh 가 내는 한글(릴리스 본문 등)을 깨지지 않게 읽는다 (PowerShell 5.1 기본은 OEM 코드 페이지)
+# (gh 에 넘기는 한글은 늘 --notes-file 로 — 표준 출력으로 한글을 오가지 않게)
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+$OutputEncoding = New-Object Text.UTF8Encoding $false
+
 function Read-Catalog {
     [IO.File]::ReadAllText($CatalogPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
 }
@@ -58,6 +68,27 @@ function Ensure-Release($tag, $title, $notes, [switch]$NotLatest) {
     if ($NotLatest) { $a += '--latest=false' }
     & gh @a
     if ($LASTEXITCODE -ne 0) { throw "릴리스 $tag 를 만들지 못했습니다" }
+}
+
+# 릴리스 본문 (한글 그대로 — 위의 UTF-8 설정이 있어야 깨지지 않는다)
+function Get-ReleaseBody($tag) {
+    $j = (gh release view $tag -R $Repo --json body) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw "릴리스 $tag 의 본문을 읽지 못했습니다" }
+    ($j | ConvertFrom-Json).body
+}
+
+# 빌드한 소스 — git 짧은 커밋 (커밋 안 한 고침이 있으면 '+고침'). 못 읽으면 '?'
+function Get-SourceRev {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $rev = (& git -C $Root rev-parse --short HEAD 2>$null) -join ''
+        if ($LASTEXITCODE -ne 0 -or -not $rev) { return '?' }
+        $dirty = (& git -C $Root status --porcelain --untracked-files=no 2>$null) -join ''
+        if ($dirty) { $rev += '+고침' }
+        return $rev
+    }
+    finally { $ErrorActionPreference = $old }
 }
 
 function Get-AssetNames($tag) {

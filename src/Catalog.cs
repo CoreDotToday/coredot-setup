@@ -72,6 +72,8 @@ namespace CoreDot
     {
         public string ManagerVersion, ManagerUrl, ManagerSha256;
         public long ManagerSize;
+        public int ManagerSeries = 1;   // manager.series — 없으면 1 (2026-12-17 전 옛 번호). Program.Series
+        public string ManagerBuild;     // manager.build 'YYYY-MM-DD HH:MM' (publish-manager.ps1) — 없을 수 있음
         public List<Item> Items = new List<Item>();
         public bool FromCache;
 
@@ -141,6 +143,8 @@ namespace CoreDot
                 c.ManagerUrl = Core.Str(m, "url");
                 c.ManagerSha256 = Core.Str(m, "sha256");
                 c.ManagerSize = Core.Num(m, "size");
+                c.ManagerSeries = Math.Max(1, (int)Math.Min(int.MaxValue, Core.Num(m, "series")));
+                c.ManagerBuild = Core.Str(m, "build");
             }
             var items = o.ContainsKey("items") ? o["items"] as IEnumerable : null;
             if (items != null)
@@ -389,6 +393,9 @@ namespace CoreDot
             public string Id;        // catalog id, "manager", "coredotprinter"
             public string Title;
             public string From, To;  // From == null 이면 새로 추가
+            public string Sha;       // 관리센터: 바꿔 넣을 파일의 SHA-256 (자동 업데이트 실패 기록 · 성공 확인 — 같은 판의 수정판도 파일로 구별)
+            /// <summary>자동 업데이트 실패 기록(AutoTries)의 목표 — 관리센터는 파일(SHA-256)로, 나머지는 판으로</summary>
+            public string TryKey { get { return Sha ?? To; } }
             public bool IsNew { get { return From == null; } }
         }
 
@@ -413,14 +420,35 @@ namespace CoreDot
             return list;
         }
 
+        /// <summary>관리센터를 바꿀지 (없으면 null). 판 번호는 2026-12-17 에 1.0.0 부터 새로 세었다 — 그래서:
+        ///  · 목록의 series 가 이 판(Program.Series)보다 작으면 옛 번호 목록이다 → 숫자를 견주지 않고 그대로 둔다
+        ///    (새 1.0.0 이 아직 1.0.7 이라 적힌 옛 목록을 보고 옛 판으로 내려 까는 일 · 그 옛 판이 다시 올리는 되풀이가 없게)
+        ///  · series 가 더 크면 다음 번호 묶음 → 판 숫자와 상관없이 바꾼다
+        ///  · 같으면 판이 높을 때만. 판이 같고 파일(SHA-256)이 다르면 같은 번호로 다시 낸 수정판 → 'x (수정판)'.
+        ///    다만 목록의 빌드 시각이 이 PC 것보다 앞이거나 같으면 (더 옛 수정판) 내리지 않는다. 판이 낮으면 절대 내리지 않는다.
+        /// 서명 규칙(서명된 관리센터는 같은 서명자 파일로만)은 설치할 때 Engine.InstallManager 가 본다.</summary>
+        public static Pending ManagerUpdate(CatalogData cat, string myVersion, string mySha, string myBuild)
+        {
+            if (cat == null || string.IsNullOrEmpty(cat.ManagerVersion) || string.IsNullOrEmpty(cat.ManagerUrl) || string.IsNullOrEmpty(cat.ManagerSha256)) return null;
+            var p = new Pending { Id = "manager", Title = "코어닷 관리센터", From = myVersion, To = cat.ManagerVersion, Sha = cat.ManagerSha256.ToLowerInvariant() };
+            if (cat.ManagerSeries < Program.Series) return null;
+            if (cat.ManagerSeries > Program.Series) return p;
+            int c = Core.CompareVersions(cat.ManagerVersion, myVersion);
+            if (c > 0) return p;
+            if (c < 0) return null;
+            if (string.IsNullOrEmpty(mySha) || string.Equals(mySha, cat.ManagerSha256, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!string.IsNullOrEmpty(cat.ManagerBuild) && !string.IsNullOrEmpty(myBuild) && string.CompareOrdinal(cat.ManagerBuild, myBuild) <= 0) return null;
+            p.To = cat.ManagerVersion + " (수정판)";
+            return p;
+        }
+
         public static List<Pending> ComputePending(CatalogData cat, ReleaseInfo printer, string managerVersion)
         {
             var list = new List<Pending>();
             if (cat != null)
             {
-                if (!string.IsNullOrEmpty(cat.ManagerVersion) && !string.IsNullOrEmpty(cat.ManagerUrl)
-                    && Core.CompareVersions(cat.ManagerVersion, managerVersion) > 0)
-                    list.Add(new Pending { Id = "manager", Title = "코어닷 관리센터", From = managerVersion, To = cat.ManagerVersion });
+                var mp = ManagerUpdate(cat, managerVersion, Program.InstalledSha256(), BuildInfo.Build);
+                if (mp != null) list.Add(mp);
                 foreach (var it in cat.Items)
                 {
                     if (string.IsNullOrEmpty(it.Url)) continue;

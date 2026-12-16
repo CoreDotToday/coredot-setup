@@ -63,7 +63,7 @@ namespace CoreDot
         {
             EnsureDataDir();   // 로그를 쓰기 전에 — 폴더 권한부터
             Core.LogFile = Path.Combine(Paths.DataDir, @"logs\install.log");
-            Core.Log("==== 코어닷 관리센터 " + Program.Version + " 설치 시작 (" + SelfPath() + ")");
+            Core.Log("==== 코어닷 관리센터 " + Program.VersionLabel + " 설치 시작 (" + SelfPath() + ")");
 
             CatalogData cat = null;
             Exception fetchError = null;
@@ -688,7 +688,7 @@ namespace CoreDot
         public SetupForm(List<SetupStep> steps)
         {
             this.steps = steps;
-            Text = "코어닷 관리센터 설치 " + Program.Version;
+            Text = "코어닷 관리센터 설치 " + Program.VersionLabel;
             Font = UI.Base;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

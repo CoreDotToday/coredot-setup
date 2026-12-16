@@ -9,6 +9,8 @@ dist/
 *.exe
 *.zip
 *.pdb
+# build.ps1 이 빌드마다 만드는 빌드 시각 (없으면 src\BuildStamp.cs 가 "" 로)
+src/BuildInfo.cs
 
 # 혹시라도 앱 설정(중앙 연결 토큰 포함)이 섞여 들어오지 않게
 config.json

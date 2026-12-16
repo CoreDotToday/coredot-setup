@@ -581,7 +581,7 @@ namespace CoreDot
 
         public HubForm()
         {
-            Text = "코어닷 관리센터 " + Program.Version;
+            Text = "코어닷 관리센터 " + Program.VersionLabel;
             Font = UI.Base;
             StartPosition = FormStartPosition.CenterScreen;
             int w = UI.Room(1100);                        // 세로 화면이면 좁게 — 넓은 화면은 1100
@@ -625,6 +625,15 @@ namespace CoreDot
             info2.AutoEllipsis = true;
             info2.Dock = DockStyle.Fill;
             line2.Controls.Add(info2);
+            // 판 · 빌드 시각 ('v1.0.0 · 12-17 21:30') — 둘째 줄 맨 앞. 같은 판 번호로 다시 낸 수정판도 어느 빌드인지 바로 보이게.
+            // (제목 옆에 두면 넓은 창에서 PC 이름 · IP 줄이 잘렸다 — 이 줄은 창 너비 전체를 쓴다)
+            var ver = new Label();
+            ver.Text = Program.VersionLabel;
+            ver.ForeColor = UI.Muted;
+            ver.Font = UI.Small;
+            ver.Dock = DockStyle.Left;
+            ver.Width = TextRenderer.MeasureText(ver.Text, UI.Small).Width + UI.S(16);   // 뒤 글과 띄움
+            line2.Controls.Add(ver);   // 나중에 넣은 것이 먼저 붙는다 — 왼쪽에 판, 나머지를 info2
             var actions = new FlowLayoutPanel();
             actions.FlowDirection = FlowDirection.RightToLeft;
             if (narrow)
@@ -862,7 +871,7 @@ namespace CoreDot
             {
                 var p = PendingFor("manager");
                 if (p != null)
-                    AddRow("코어닷 관리센터", Program.Version, "업데이트 있음 → " + p.To, UI.Warn,
+                    AddRow("코어닷 관리센터", Program.VersionLabel, "업데이트 있음 → " + p.To, UI.Warn,
                         new List<Control> { ActionButton("manager", "업데이트", "코어닷 관리센터", Program.Version, p.To) });
             }
             LayoutRows();

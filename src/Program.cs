@@ -17,7 +17,25 @@ namespace CoreDot
 {
     static class Program
     {
-        public const string Version = "1.0.8";
+        public const string Version = "1.0.0";
+        /// <summary>판 번호 묶음. 2026-12-17 에 1.0.0 부터 새로 세었다 (2) — 그 전 1.0.0~1.0.7 은 1. 목록(catalog.json)의 manager.series 가
+        /// 이보다 작으면 옛 번호라 숫자를 견주지 않는다 (옛 목록의 1.0.7 을 '새 판' 으로 보고 내려 깔지 않게 — Catalog.ManagerUpdate)</summary>
+        public const int Series = 2;
+
+        /// <summary>창 위 · 시작 화면 · 설치 창에 보일 판: 'v1.0.0 · 12-17 21:30' (빌드 시각을 모르면 'v1.0.0')</summary>
+        public static string VersionLabel { get { return "v" + Version + (BuildInfo.Short.Length > 0 ? " · " + BuildInfo.Short : ""); } }
+
+        /// <summary>깔린 관리센터 파일(없으면 지금 도는 exe)의 SHA-256 — 같은 판 번호의 수정판인지 볼 때. 못 읽으면 null.
+        /// 깔린 파일을 보는 까닭: 바꿔 넣은 뒤에도 옛 프로세스가 '다르다' 며 또 받는 일이 없게.</summary>
+        public static string InstalledSha256()
+        {
+            try
+            {
+                string f = File.Exists(Paths.ManagerExe) ? Paths.ManagerExe : SetupMode.SelfPath();
+                return Core.Sha256Of(f);
+            }
+            catch (Exception e) { Core.Log("관리센터 SHA-256 못 읽음: " + e.Message); return null; }
+        }
 
         [STAThread]
         static int Main(string[] args)
@@ -112,7 +130,8 @@ namespace CoreDot
                     }
                     foreach (var need in Catalog.MissingRequires(cat)) { Core.Log("빠진 필수 구성: " + need.Title); auto.Add(need); }
                     var tries = AutoTries.Load();
-                    int resting = auto.RemoveAll(delegate(Catalog.Pending p) { return AutoTries.Resting(tries, p.Id, p.To); });
+                    // 관리센터는 파일(SHA-256)로 센다 — 같은 수정판 파일은 하루에 3번까지만 (그 뒤로도 다르면 하루 쉼)
+                    int resting = auto.RemoveAll(delegate(Catalog.Pending p) { return AutoTries.Resting(tries, p.Id, p.TryKey); });
                     if (resting > 0) Core.Log("같은 판이 여러 번 실패해 쉬는 항목 " + resting + "개 (하루 뒤 다시)");
                     Core.Log("확인: 자동 " + auto.Count + " · 알림 " + notify.Count + " · 업데이트 안 함 " + skipped + " · 안 깐 것 " + (all.Count - auto.Count - notify.Count - skipped) + "개");
 
@@ -131,7 +150,8 @@ namespace CoreDot
                             foreach (var j in auto)
                             {
                                 bool ok;
-                                if (j.Id == "manager") ok = r.ManagerUpdated;
+                                // 관리센터: 깔린 파일이 정말 목록의 그 파일이 됐는지 (아니면 다음 확인 때 또 받으려 한다 — 실패로 세어 3번 뒤 쉼)
+                                if (j.Id == "manager") ok = r.ManagerUpdated && (j.Sha == null || string.Equals(Program.InstalledSha256(), j.Sha, StringComparison.OrdinalIgnoreCase));
                                 else if (j.Id == "coredotprinter") ok = printer != null && Core.IsUpToDate(printer);
                                 else
                                 {
@@ -139,7 +159,7 @@ namespace CoreDot
                                     string have = it == null ? null : Catalog.InstalledVersion(it);
                                     ok = have != null && (have == "설치됨" || Core.CompareVersions(have, it.Version) >= 0);
                                 }
-                                AutoTries.Record(tries, j.Id, j.To, ok);
+                                AutoTries.Record(tries, j.Id, j.TryKey, ok);
                             }
                             AutoTries.Save(tries);
                         }

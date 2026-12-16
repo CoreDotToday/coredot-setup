@@ -11,6 +11,11 @@ if (-not (Test-Path $csc)) { throw 'csc.exe 를 찾지 못했습니다 (.NET Fra
 New-Item -ItemType Directory -Force $dist | Out-Null
 
 $out = Join-Path $dist 'CoreDotSetup.exe'
+# 빌드 시각 — src\BuildInfo.cs (git 에 안 올림) 를 빌드마다 새로 쓴다. 창 위 'v1.0.0 · 12-18 14:30', summary.json 의 manager_build
+# (같은 판 번호의 수정판도 SHA-256 이 달라지고, 어느 빌드인지 화면에서 바로 보이게 — src\BuildStamp.cs)
+$build = Get-Date -Format 'yyyy-MM-dd HH:mm'
+$stamp = "// build.ps1 이 만든 파일 — 고치지 말 것 (git 에 안 올림)`r`nnamespace CoreDot`r`n{`r`n    static partial class BuildInfo`r`n    {`r`n        static partial void Stamp(ref string build) { build = `"$build`"; }`r`n    }`r`n}`r`n"
+[IO.File]::WriteAllText((Join-Path $src 'BuildInfo.cs'), $stamp, (New-Object Text.UTF8Encoding $false))
 $refs = 'System.dll', 'System.Core.dll', 'Microsoft.CSharp.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll',
         'System.Web.Extensions.dll', 'System.Management.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll' |
         ForEach-Object { "/r:$_" }
@@ -26,4 +31,4 @@ if ($LASTEXITCODE -ne 0) { throw '컴파일 실패' }
 . (Join-Path $root 'tools\sign.ps1')
 $signed = Invoke-CodeSign $out
 $ver = [regex]::Match((Get-Content (Join-Path $src 'Program.cs') -Raw -Encoding UTF8), 'Version = "([^"]+)"').Groups[1].Value
-Write-Host ("완료: {0}  ({1:N0} KB, 관리센터 {2}{3})" -f $out, ((Get-Item $out).Length / 1KB), $ver, $(if ($signed) { ', 서명됨' } else { ', 서명 없음' }))
+Write-Host ("완료: {0}  ({1:N0} KB, 관리센터 {2} · 빌드 {4}{3})" -f $out, ((Get-Item $out).Length / 1KB), $ver, $(if ($signed) { ', 서명됨' } else { ', 서명 없음' }), $build)

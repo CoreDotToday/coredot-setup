@@ -5,7 +5,8 @@
 // 동작 이름 말고는 읽지 않는다. 요약은 서비스가 GitHub 목록 · 이 PC 의 설치 상태를 직접 보고 만든다.
 //
 // 필드 (모두 덧붙인 것 — 기존 request · done · reboot · error · items{id:{state,message}} 는 그대로):
-//   manager_version  "1.0.8"                    서비스로 돈 관리센터 판
+//   manager_version  "1.0.0"                    서비스로 돈 관리센터 판
+//   manager_build    "2026-12-17 14:30"         그 관리센터의 빌드 시각 (같은 판 번호의 수정판 구별, 모르면 "")
 //   checked_at       "2026-12-17T03:00:00Z"     요약을 만든 때 (UTC)
 //   check_result     ok | update | error | running   (running = 설치 요청 처리 중)
 //   check_error      글 (check_result 가 error 일 때)
@@ -27,7 +28,7 @@ namespace CoreDot
     public static class Summary
     {
         public static readonly string FilePath = Path.Combine(Paths.DataDir, "summary.json");
-        public static readonly string[] Keys = { "manager_version", "checked_at", "check_result", "check_error", "pending_reboot", "disk_free_gb", "clock_offset_s", "clock_source", "inventory" };
+        public static readonly string[] Keys = { "manager_version", "manager_build", "checked_at", "check_result", "check_error", "pending_reboot", "disk_free_gb", "clock_offset_s", "clock_source", "inventory" };
 
         /// <summary>깔린 판 · 최신 판 · 마지막 설치 오류로 항목 상태를 정한다 (테스트용 순수 함수).</summary>
         public static string ItemState(string installed, string latest, string lastError)
@@ -77,6 +78,7 @@ namespace CoreDot
             var s = Load();
             s["check_result"] = "running";
             s["manager_version"] = Program.Version;
+            s["manager_build"] = BuildInfo.Build;
             Save(s);
         }
 
@@ -129,7 +131,19 @@ namespace CoreDot
                 inv[id] = d;
                 if (have != null || st == "error") states.Add(st);
             };
-            add("manager", "코어닷 관리센터", Program.Version, cat == null ? null : cat.ManagerVersion);
+            {
+                // 관리센터: 판 숫자만 견주지 않는다 — 옛 번호 목록(1.0.7)은 새 판으로 보지 않고, 같은 판의 수정판(파일이 다름)은 update (Catalog.ManagerUpdate)
+                var mp = cat == null ? null : Catalog.ManagerUpdate(cat, Program.Version, Program.InstalledSha256(), BuildInfo.Build);
+                string err = errs.ContainsKey("manager") ? Convert.ToString(errs["manager"]) : null;
+                var d = new Dictionary<string, object>();
+                d["name"] = "코어닷 관리센터";
+                d["version"] = Program.Version;
+                d["latest"] = cat == null ? null : mp != null ? mp.To : Program.Version;
+                d["state"] = err != null ? "error" : mp != null ? "update" : "ok";
+                if (err != null) d["message"] = err;
+                inv["manager"] = d;
+                states.Add((string)d["state"]);
+            }
             if (cat != null) foreach (var it in cat.Items) add(it.Id, it.Name, Catalog.InstalledVersion(it), it.Version);
             {
                 // 코어닷프린터는 사용자 쪽이 깐다 — 서비스는 깔린 exe 의 해시를 GitHub 최신과 견준다 (같은 번호로 다시 낸 판도 update)
@@ -147,6 +161,7 @@ namespace CoreDot
             }
 
             s["manager_version"] = Program.Version;
+            s["manager_build"] = BuildInfo.Build;
             s["checked_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             s["check_result"] = Overall(catErr == null && cat != null, states);
             if (catErr != null) s["check_error"] = catErr; else s.Remove("check_error");
