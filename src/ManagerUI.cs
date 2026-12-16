@@ -108,7 +108,12 @@ namespace CoreDot
     /// 진행 창(ProgressForm)과 자동 업데이트(--check, 창 없음)가 같이 쓴다.</summary>
     static class Updater
     {
-        public class Result { public int Fails; public bool Reboot, ManagerUpdated; }
+        public class Result
+        {
+            public int Fails;
+            public bool Reboot, ManagerUpdated;
+            public Dictionary<string, string> Messages = new Dictionary<string, string>();   // 항목마다 서비스가 남긴 마지막 말
+        }
 
         /// <param name="set">(id, state, message) — 창이 없으면 null</param>
         /// <param name="interactive">false 면 서비스를 못 부를 때 관리자 확인 창을 띄우지 않는다 (자동 업데이트)</param>
@@ -155,8 +160,10 @@ namespace CoreDot
                     {
                         var d = its != null && its.ContainsKey(id) ? its[id] as Dictionary<string, object> : null;
                         string s = Core.Str(d, "state");
+                        r.Messages[id] = Core.Str(d, "message");
                         if (s != "done") { r.Fails++; if (s != "error") Set(id, "error", "설치되지 않음"); }
-                        else if (id == "manager") r.ManagerUpdated = true;
+                        // 관리센터는 실제로 파일을 바꿨을 때만 (서비스가 '이미 최신' 이라 하면 다시 열지 않는다)
+                        else if (id == "manager" && !(Core.Str(d, "message") ?? "").StartsWith(Engine.AlreadyCurrent)) r.ManagerUpdated = true;
                     }
                 }
                 catch (Exception e)

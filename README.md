@@ -7,14 +7,18 @@
 예전 코어닷프린트 · 중앙제어 · 관리센터(옛 번호 1.0.0~1.0.7)가 깔린 PC 는 먼저 1번으로 정리합니다. 처음 쓰는 PC 는 2번부터.
 
 1. **예전 설치 정리** — [CoreDotCleanup.ps1 받기](https://github.com/CoreDotToday/coredot-setup/releases/latest/download/CoreDotCleanup.ps1) (저장소의 [`tools/정리.ps1`](tools/정리.ps1) 과 같은 파일)
-   - 시작 단추 오른쪽 클릭 → **터미널(관리자)** 또는 **Windows PowerShell(관리자)** →
-     `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\CoreDotCleanup.ps1"`
-   - 지울 것 · 남길 것을 다 보여 주고 **[Y/N]** 을 한 번 묻습니다. 먼저 보기만: 끝에 `-WhatIf`
-   - 지움: 코어닷프린트 · 중앙(central.exe) 끄기, 관리센터 제거(그 제거 창에서 [예]), 예약 작업 `\CoreDot\`,
-     `C:\CoreDotPrinter\CoreDotPrinter.exe` (+ .bak · .prev.exe · .download · version.txt), `중앙제어\central.exe` · `central.exe.json`,
-     CoreDotPrinter.exe 자동 실행(HKCU · HKLM), 바탕 화면 · 시작 메뉴 바로 가기, `%LOCALAPPDATA%\CoreDotPrinter\<판 번호>` 옛 풀린 폴더
-   - 남김: `%LOCALAPPDATA%\CoreDotPrinter` (설정 · 보낼 줄 · 날짜별 매수 · 로그), `%LOCALAPPDATA%\CoreDotKiosk`,
-     `C:\CoreDotPrinter\중앙제어\데이터` (중앙 데이터 폴더 전부), `C:\CoreDotPrinter\config.json`, 프린터 드라이버 전부
+   - 받은 **CoreDotCleanup.ps1 을 오른쪽 클릭 → 'PowerShell 에서 실행'** → 관리자 확인 창에서 [예] (관리자가 아니면 스스로 관리자 창으로 다시 뜹니다.
+     다른 관리자 계정으로 확인해도 처음 실행한 사용자(키오스크 계정)의 자동 실행 · 풀린 폴더 · 보낼 줄 · 바로 가기를 봅니다)
+   - 메뉴에 그것이 없거나 막히면: PowerShell 에서 `powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\CoreDotCleanup.ps1"`
+   - 지울 것 · 남길 것을 다 보여 주고 **[Y/N]** 을 한 번 묻습니다. 먼저 보기만: 끝에 `-WhatIf`. 끝나면 엔터를 누를 때까지 창이 열려 있습니다.
+     지울 것이 없으면 '지울 것이 없습니다' (두 번 실행해도 됨). 관리센터 제거 창에서 [아니요] 거나 하나라도 실패하면 그렇다고 알리고 끝 코드 1
+   - 지움: 관리센터 제거(그 제거 창에서 [예] — 맨 먼저, 취소 · 실패면 다른 것은 안 지움), 코어닷프린트 · 중앙(central.exe) 끄기(exe 자리가 맞는 것만),
+     예약 작업 `\CoreDot\`, `C:\CoreDotPrinter\CoreDotPrinter.exe` (+ .bak · .prev.exe · .download · version.txt), `중앙제어\central.exe` · `central.exe.json`,
+     CoreDotPrinter.exe 자동 실행(그 사용자의 `HKU\<SID>` · HKLM), 바탕 화면 · 시작 메뉴 바로 가기, `%LOCALAPPDATA%\CoreDotPrinter\<판 번호>` 옛 풀린 폴더
+   - 남김: `%LOCALAPPDATA%\CoreDotPrinter` (설정 · 보낼 줄 · 날짜별 매수 · 로그), `%LOCALAPPDATA%\CoreDotKiosk` · `%LOCALAPPDATA%\CoreDot`,
+     `C:\CoreDotPrinter\중앙제어\데이터` (중앙 데이터 폴더 전부), `C:\CoreDotPrinter\config.json`, 프린터 드라이버 전부,
+     `C:\ProgramData\CoreDot\kiosk-backup.json` (키오스크 설정 되돌리기 값 — 관리센터 제거가 그 폴더를 지우므로 제거 전에 챙겼다가 제자리에,
+     폴더는 SYSTEM · 관리자만 쓰기. 사본은 임시 폴더 `CoreDot-정리-백업-<때>`)
    - 코어닷프린트에 아직 중앙에 못 보낸 장이 있으면 먼저 알려 줍니다 (보낼 줄은 남으므로 새로 깐 코어닷프린트가 이어서 보냄)
 2. **[CoreDotSetup.exe 받기](https://github.com/CoreDotToday/coredot-setup/releases/latest/download/CoreDotSetup.exe)** (로그인 필요 없음)
 3. 실행 → 관리자 확인 [예] → 설치할 것 고르기 → **[설치]**
@@ -149,13 +153,16 @@ powershell -ExecutionPolicy Bypass -File tools\publish-packages.ps1 -Upload
 powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Notes "바뀐 점"
 # 수정판: 판 번호 그대로 → 있는 릴리스의 CoreDotSetup.exe 를 바꿔 올리고(--clobber) 본문 끝에 '수정판 <때> (빌드 <빌드>): <고친 점>'
 powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Patch -Notes "고친 점"
+# 올린 뒤 확인(asset digest)에서 멈췄으면: 다시 빌드하지 않고 dist 의 그 파일로 이어 하기 (릴리스 파일이 다르면 다시 올림 → 확인 → catalog.json)
+powershell -ExecutionPolicy Bypass -File tools\publish-manager.ps1 -Resume
 git commit catalog.json; git push   # 직접 — 스크립트는 푸시하지 않음. → 모든 PC 의 관리센터가 새 판 · 수정판으로
 ```
 
-- 빌드(`build.ps1`)는 빌드 시각을 `src\BuildInfo.cs` (git 에 안 올림)에 적습니다. 없으면 `src\BuildStamp.cs` 가 빈 값으로 컴파일됩니다
+- 빌드(`build.ps1`)는 컴파일하는 동안만 빌드 시각을 `src\BuildInfo.cs` 에 적고 끝나면 지웁니다 (`dist\CoreDotSetup.build.txt` 에도 적음). 없으면 `src\BuildStamp.cs` 가 빈 값으로 컴파일됩니다
 - 올린 뒤 GitHub 의 파일 SHA-256(asset digest)을 이 빌드와 견주고, 맞을 때만 catalog.json 의 `manager` (`version` · `url` · `sha256` · `size` ·
   `series` · `build` · `signed`)를 고칩니다. `-Patch` 는 catalog.json 이 이미 같은 판 · 같은 series 로 그 릴리스를 가리킬 때만 됩니다
-- gh 가 PATH 에 없으면 `C:\Program Files\GitHub CLI\gh.exe` 를 씁니다
+- gh 가 PATH 에 없으면 `C:\Program Files\GitHub CLI\gh.exe` 를 씁니다. gh 가 실패하면 그 말과 함께 멈추고, 빈 답은 몇 번 다시 읽습니다
+- 올린 뒤 catalog.json 을 푸시하기 전까지 PC 들은 목록과 다른 파일을 받게 되는데, 관리센터는 이것(크기 · SHA256 불일치)을 실패로 세지 않고 다음 확인 때 다시 합니다
 - 판 번호를 새로 시작하는 첫 v1.0.0 은 옛 v1.0.0~v1.0.7 릴리스 · 태그를 GitHub 에서 지운 뒤 `-Patch` 없이 냅니다
 
 **코드서명** (지금은 인증서 없음 — 건너뜀): `build.ps1` 이 인증서가 있으면 signtool 로 서명 · RFC 3161 타임스탬프 (`tools\sign.ps1`).
@@ -182,7 +189,7 @@ src\Offline.cs     USB(오프라인) 꾸러미 찾기 · 믿을 수 있나 판�
 src\TimeSync.cs    시계 맞추기 (서비스) · 시계 차이 재기
 src\Signing.cs     Authenticode 서명자 확인 (스스로 업데이트)
 src\Summary.cs     이 PC 요약 (summary.json · status.json) — 코어닷프린터가 중앙으로
-src\BuildStamp.cs  빌드 시각 (build.ps1 이 만드는 src\BuildInfo.cs 가 채움 — git 에 안 올림)
+src\BuildStamp.cs  빌드 시각 (build.ps1 이 컴파일하는 동안만 만드는 src\BuildInfo.cs 가 채움)
 build.ps1          → dist\CoreDotSetup.exe (윈도우 기본 .NET Framework 4 csc, 설치할 것 없음)
 tools\             publish-packages · publish-manager · export-drivers · make-offline · sign · 정리.ps1 (예전 설치 정리)
 ```

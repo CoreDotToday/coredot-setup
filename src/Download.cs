@@ -90,6 +90,16 @@ namespace CoreDot
 
     public static class Downloader
     {
+        public const string MismatchText = "크기 또는 SHA256 불일치";
+        public const string TooBigText = "서버가 목록보다 큰 파일을 줌";
+
+        /// <summary>받은 파일이 목록(크기 · SHA-256)과 다르다는 실패인가 — 관리센터를 같은 판으로 다시 낼 때 릴리스 파일을 바꾼 뒤
+        /// catalog.json 을 푸시하기 전까지 잠깐 이렇게 된다. 자동 업데이트는 이것을 '아직 준비 안 됨' 으로 보고 실패로 세지 않는다.</summary>
+        public static bool IsCatalogMismatch(string message)
+        {
+            return message != null && (message.Contains(MismatchText) || message.Contains(TooBigText));
+        }
+
         public static int[] RetryDelaysMs = { 2000, 5000, 15000 };   // 끊기면 이만큼 쉬고 다시 (3번) — 테스트에서 줄인다
         public static int TimeoutMs = 30000, ReadTimeoutMs = 60000;
         public static ILocalSource LocalSource;                      // 오프라인 설치 중일 때만 (관리자 창) — 서비스는 null
@@ -171,7 +181,7 @@ namespace CoreDot
                         // 이어 붙인 것이 틀렸으면 (앞부분이 다른 파일이었거나 서버가 다른 것을 줌) 처음부터 한 번 더
                         if (start > 0 && attempt < RetryDelaysMs.Length) { Core.Log("이어 받은 파일이 맞지 않음 — 처음부터 다시: " + Path.GetFileName(dest)); continue; }
                         Core.TryDelete(meta);
-                        throw new Exception("받은 파일이 손상되었습니다 (크기 또는 SHA256 불일치) — " + Path.GetFileName(dest));
+                        throw new Exception("받은 파일이 손상되었습니다 (" + MismatchText + ") — " + Path.GetFileName(dest));
                     }
                     break;
                 }
@@ -273,7 +283,7 @@ namespace CoreDot
                     {
                         dst.Write(buf, 0, n);
                         done += n;
-                        if (size > 0 && done > size) throw new IOException("서버가 목록보다 큰 파일을 줌");
+                        if (size > 0 && done > size) throw new IOException(TooBigText);
                         if (progress != null && (done - last > 512 * 1024 || done == total))
                         {
                             progress(done, total);

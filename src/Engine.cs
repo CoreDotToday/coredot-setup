@@ -20,6 +20,7 @@ namespace CoreDot
     {
         public Action<string, string, string> Report;   // (id, state, message) — state: downloading/installing/done/error/skipped
         public bool NeedReboot;
+        public const string AlreadyCurrent = "이미 최신";   // 관리센터를 안 바꿨을 때 상태 말의 머리 (Updater 가 이것으로 '바뀜' 을 가린다)
         public bool ManagerReplaced; // 이번에 관리센터 파일을 실제로 바꿨나 (바꿨을 때만 남은 항목을 새 관리센터로 넘긴다)
         public bool SkipIfCurrent;   // 자동 업데이트 요청: 이미 그 판 이상이면 다시 깔지 않는다 (프로그램을 닫고 다시 까는 일 없게)
         readonly HashSet<string> doneThisRun = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // requires 로 이미 깐 것
@@ -602,7 +603,7 @@ namespace CoreDot
                 throw new Exception("목록에 관리센터 파일 정보가 없습니다.");
             if (Catalog.ManagerUpdate(cat, Program.Version, Program.InstalledSha256(), BuildInfo.Build) == null)
             {
-                Say("manager", "done", "이미 최신 (" + Program.VersionLabel + ")");
+                Say("manager", "done", AlreadyCurrent + " (" + Program.VersionLabel + ")");
                 return false;
             }
             string file = Fetch("manager", cat.ManagerUrl, cat.ManagerSize, cat.ManagerSha256, "CoreDotManager-" + SafeName(cat.ManagerVersion) + ".exe");
@@ -949,7 +950,7 @@ namespace CoreDot
             {
                 var d = kv.Value as Dictionary<string, object>;
                 if (d == null || d.ContainsKey("name")) continue;
-                if (kv.Key == "manager") { d["name"] = "코어닷 관리센터"; d["version"] = cat == null ? null : cat.ManagerVersion; }
+                if (kv.Key == "manager") { d["name"] = "코어닷 관리센터"; d["version"] = cat == null ? null : cat.ManagerSeries < Program.Series ? Program.Version : cat.ManagerVersion; }   // 옛 번호 목록(1.0.7)이면 이 판
                 else if (kv.Key == "coredotprinter") { d["name"] = "코어닷프린터"; d["version"] = null; }
                 else
                 {

@@ -70,11 +70,45 @@ function Ensure-Release($tag, $title, $notes, [switch]$NotLatest) {
     if ($LASTEXITCODE -ne 0) { throw "릴리스 $tag 를 만들지 못했습니다" }
 }
 
+# gh 를 부른다 — 실패(종료 코드 ≠ 0)면 gh 가 한 말과 함께 멈춘다. stderr 안내가 PowerShell 5.1 에서 오류로 바뀌어 엉뚱하게 멈추지 않게
+function Invoke-Gh {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & gh @args 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $old }
+    $text = (@($out) | ForEach-Object { "$_" }) -join "`n"
+    if ($code -ne 0) { throw "gh $($args[0]) $($args[1]) 실패 (코드 $code): $text" }
+    $text
+}
+
+# gh ... --json 을 읽는다 — 빈 답 · 깨진 JSON 이면 몇 번 다시 (GitHub 가 잠깐 빈 답을 줄 때가 있다)
+function Get-GhJson {
+    $last = $null
+    for ($i = 0; $i -lt 4; $i++) {
+        try {
+            $old = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try { $out = & gh @args 2>$null; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $old }
+            $text = (@($out) | ForEach-Object { "$_" }) -join "`n"
+            if ($code -eq 0 -and $text.Trim()) { return ($text | ConvertFrom-Json) }
+            $last = "코드 $code, 답 $($text.Length)자"
+        } catch { $last = $_.Exception.Message }
+        Start-Sleep -Seconds 3
+    }
+    throw "gh $($args -join ' ') 를 읽지 못했습니다 ($last)"
+}
+
 # 릴리스 본문 (한글 그대로 — 위의 UTF-8 설정이 있어야 깨지지 않는다)
-function Get-ReleaseBody($tag) {
-    $j = (gh release view $tag -R $Repo --json body) -join "`n"
-    if ($LASTEXITCODE -ne 0) { throw "릴리스 $tag 의 본문을 읽지 못했습니다" }
-    ($j | ConvertFrom-Json).body
+function Get-ReleaseBody($tag) { (Get-GhJson release view $tag -R $Repo --json body).body }
+
+# 릴리스 파일들 {이름 → digest('sha256:…')}
+function Get-AssetDigests($tag) {
+    $d = @{}
+    foreach ($a in @((Get-GhJson release view $tag -R $Repo --json assets).assets)) { $d[$a.name] = "$($a.digest)" }
+    $d
 }
 
 # 빌드한 소스 — git 짧은 커밋 (커밋 안 한 고침이 있으면 '+고침'). 못 읽으면 '?'

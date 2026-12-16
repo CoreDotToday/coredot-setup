@@ -159,6 +159,13 @@ namespace CoreDot
                                     string have = it == null ? null : Catalog.InstalledVersion(it);
                                     ok = have != null && (have == "설치됨" || Core.CompareVersions(have, it.Version) >= 0);
                                 }
+                                string msg;
+                                if (!ok && j.Id == "manager" && r.Messages.TryGetValue("manager", out msg) && Downloader.IsCatalogMismatch(msg))
+                                {
+                                    // 릴리스 파일은 바뀌었는데 catalog.json 은 아직 (수정판을 올리는 중) — 실패로 세지 않고 다음 확인 때 다시
+                                    Core.Log("관리센터: 받은 파일이 목록과 아직 다름 — 준비 중으로 보고 다음 확인 때 다시 (실패로 안 셈)");
+                                    continue;
+                                }
                                 AutoTries.Record(tries, j.Id, j.TryKey, ok);
                             }
                             AutoTries.Save(tries);
