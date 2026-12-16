@@ -625,6 +625,7 @@ namespace CoreDot
             bottom.Controls.Add(UI.Btn("프린터 설정 열기", delegate { UI.Open("ms-settings:printers", null); }));
             bottom.Controls.Add(UI.Btn("인쇄 대기열 비우기", delegate { ClearSpool(); }));
             bottom.Controls.Add(UI.Btn("로그 폴더", delegate { UI.Open("explorer.exe", "\"" + Path.GetDirectoryName(Paths.ServiceLog) + "\""); }));
+            bottom.Controls.Add(UI.Btn("USB 에서 설치", delegate { SetupMode.Elevate("--setup /offline"); }));   // 관리자 확인 → 설치 창 (Offline.cs)
 
             rows = new Panel();
             rows.Dock = DockStyle.Fill;
@@ -669,7 +670,27 @@ namespace CoreDot
                         + (p.Count == 0 ? "모두 최신입니다" : p.Count + "개 항목을 설치하거나 업데이트할 수 있습니다")
                         + "  ·  " + DateTime.Now.ToString("HH:mm") + " 확인";
                     info.ForeColor = err != null ? UI.Bad : p.Count == 0 ? UI.Ok : UI.Warn;
+                    if ((err != null || (cat != null && cat.FromCache)) && OfflinePackage.Find() != null) info.Text += "  ·  USB 설치 꾸러미 있음 → [USB 에서 설치]";
+                    ShowClock();
                     Splash.Close();   // 첫 목록이 그려졌다 (1초 안이면 채우고 닫음 · 5초가 지나면 이미 닫혔음)
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        /// <summary>시계 차이를 따로 재서(몇 초 걸림) 안내 줄 끝에 붙인다. 1분 넘게 틀리면 경고 색.</summary>
+        void ShowClock()
+        {
+            var t = new Thread(delegate()
+            {
+                double off = TimeSync.Measure();
+                if (double.IsNaN(off)) return;
+                Post(delegate
+                {
+                    if (busy) return;   // 그 사이 다시 확인 중
+                    info.Text += "  ·  시계 " + TimeSync.Format(off);
+                    if (Math.Abs(off) > 60) info.ForeColor = UI.Warn;
                 });
             });
             t.IsBackground = true;

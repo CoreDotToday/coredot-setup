@@ -103,55 +103,11 @@ namespace CoreDot
             try { return Convert.ToInt64(v); } catch { return 0; }
         }
 
-        /// <summary>받아서 크기 · SHA256 을 확인한다. 이미 같은 파일이 있으면 다시 받지 않는다. 틀리면 지우고 예외.</summary>
+        /// <summary>받아서 크기 · SHA256 을 확인한다. 이미 같은 파일이 있으면 다시 받지 않는다. 틀리면 지우고 예외.
+        /// 디스크 공간 확인 · 이어 받기 · 다시 시도는 Downloader (Download.cs).</summary>
         public static void DownloadFile(string url, long size, string sha256, string dest, Action<long, long> progress)
         {
-            if (File.Exists(dest) && Matches(dest, size, sha256))
-            {
-                Log("이미 받아 둔 파일 사용: " + dest);
-                return;
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(dest));
-            string part = dest + ".part";
-            var req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = UserAgent;
-            req.Timeout = 30000;
-            req.ReadWriteTimeout = 60000;
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var src = resp.GetResponseStream())
-            using (var dst = new FileStream(part, FileMode.Create, FileAccess.Write))
-            {
-                long total = resp.ContentLength > 0 ? resp.ContentLength : size;
-                long done = 0, last = 0;
-                var buf = new byte[81920];
-                int n;
-                while ((n = src.Read(buf, 0, buf.Length)) > 0)
-                {
-                    dst.Write(buf, 0, n);
-                    done += n;
-                    if (progress != null && (done - last > 512 * 1024 || done == total))
-                    {
-                        progress(done, total);
-                        last = done;
-                    }
-                }
-            }
-            if (!Matches(part, size, sha256))
-            {
-                TryDelete(part);
-                throw new Exception("받은 파일이 손상되었습니다 (크기 또는 SHA256 불일치) — " + Path.GetFileName(dest));
-            }
-            TryDelete(dest);
-            File.Move(part, dest);
-            Log("다운로드 · 검증 통과: " + Path.GetFileName(dest));
-        }
-
-        static bool Matches(string file, long size, string sha256)
-        {
-            var fi = new FileInfo(file);
-            if (size > 0 && fi.Length != size) return false;
-            if (!string.IsNullOrEmpty(sha256) && Sha256Of(file) != sha256.ToLowerInvariant()) return false;
-            return true;
+            Downloader.Download(url, size, sha256, dest, progress);
         }
 
         public static string Sha256Of(string file)

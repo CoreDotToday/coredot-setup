@@ -38,7 +38,7 @@ namespace CoreDot
     /// <summary>순수 로직 (시험: tests) + HKLM 제거 항목 읽기.</summary>
     public static class UninstallLogic
     {
-        public static readonly string[] Actions = { "install", "uninstall", "ensure", "clear-spool" };
+        public static readonly string[] Actions = { "install", "uninstall", "ensure", "clear-spool", "timesync", "status" };
         static readonly Regex IdRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
         static readonly Regex RidRx = new Regex(@"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$");
 
@@ -86,6 +86,7 @@ namespace CoreDot
             if (ids == null) ids = new string[0];
             foreach (var id in ids)
                 if (id == null || !IdRx.IsMatch(id)) return "잘못된 항목 id: " + (id ?? "(없음)");
+            if ((action == "timesync" || action == "status") && ids.Count > 0) return action + " 요청에는 항목 id 를 받지 않습니다";
             if (action == "uninstall")
             {
                 if (ids.Count == 0) return "지울 항목이 없습니다";

@@ -4,6 +4,7 @@
 //   --check               → 깔린 것(관리센터 포함)만 묻지 않고 자동 업데이트 (작업 스케줄러: 로그인 시 · 3시간마다)
 //   --service             → 백그라운드 설치 (작업 스케줄러 \CoreDot\Installer, SYSTEM)
 //   --setup [/silent] [/items:id,id,…]  → 설치 (관리자). 창에서는 고르고, /silent 는 /items 에 적은 것만 (없으면 전부)
+//   --setup /offline      → USB 의 CoreDotOffline 폴더로 설치 (관리자 창 — Offline.cs). 인터넷이 안 될 때는 묻고 저절로
 //   --uninstall           → 제거
 using System;
 using System.Collections.Generic;
@@ -30,7 +31,8 @@ namespace CoreDot
                 only = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var id in itemsArg.Substring(7).Split(',')) if (id.Trim().Length > 0) only.Add(id.Trim());
             }
-            string setupArgs = "--setup" + (silent ? " /silent" : "") + (itemsArg != null ? " " + itemsArg : "");
+            bool offline = a.Contains("/offline");   // USB(CoreDotOffline 폴더)로 설치 — 관리자 창에서만 (Offline.cs)
+            string setupArgs = "--setup" + (silent ? " /silent" : "") + (offline ? " /offline" : "") + (itemsArg != null ? " " + itemsArg : "");
 
             CleanupOld();
 
@@ -43,7 +45,7 @@ namespace CoreDot
             if (a.Contains("--setup"))
             {
                 if (!SetupMode.IsAdmin()) return SetupMode.Elevate(setupArgs);
-                return SetupMode.Run(silent, only);
+                return SetupMode.Run(silent, only, offline);
             }
             if (a.Contains("--check")) return Check();
 
@@ -51,7 +53,7 @@ namespace CoreDot
             if (!installed)
             {
                 if (!SetupMode.IsAdmin()) return SetupMode.Elevate(setupArgs);
-                return SetupMode.Run(silent, only);
+                return SetupMode.Run(silent, only, offline);
             }
             return Hub();
         }
@@ -163,7 +165,16 @@ namespace CoreDot
                     return fails == 0 ? 0 : 1;
                 }
                 catch (Exception e) { Core.Log("확인 실패: " + e); return 1; }
+                finally { RequestSummary(); }
             }
+        }
+
+        /// <summary>확인이 끝나면 서비스에 요약(summary.json · status.json) 새로 고침을 부탁한다 — 고정 동작 'status', 값은 넘기지 않는다.
+        /// 기다리지 않는다. 시계 맞추기(하루 한 번)도 서비스가 이때 함께 한다 (Service.Run).</summary>
+        static void RequestSummary()
+        {
+            try { ServiceClient.Request("status", new List<string>(), false); }
+            catch (Exception e) { Core.Log("요약 요청 실패: " + e.Message); }
         }
     }
 }
