@@ -729,6 +729,7 @@ namespace CoreDot
                         // 새 판으로 바뀌는 사이에 옛 서비스가 지우기 요청을 '설치' 로 잘못 처리하는 일이 없다
                         var list = new List<string>(Directory.GetFiles(Paths.Requests, "*.json"));
                         foreach (var f in Directory.GetFiles(Paths.Requests, "*.req")) if (f.EndsWith(".req", StringComparison.OrdinalIgnoreCase)) list.Add(f);
+                        foreach (var f in Directory.GetFiles(Paths.Requests, "*.kio")) if (f.EndsWith(".kio", StringComparison.OrdinalIgnoreCase)) list.Add(f);   // 키오스크 설정 (Kiosk.cs)
                         var files = list.ToArray();
                         if (files.Length == 0) break;
                         Array.Sort(files, delegate(string a, string b) { return File.GetCreationTimeUtc(a).CompareTo(File.GetCreationTimeUtc(b)); });
@@ -767,6 +768,11 @@ namespace CoreDot
                 Core.Log("[보안] .req 파일은 지우기 요청만: " + Path.GetFileName(file));
                 return;
             }
+            if (file.EndsWith(".kio", StringComparison.OrdinalIgnoreCase) != (Core.Str(req, "action") == "kiosk"))
+            {
+                Core.Log("[보안] 키오스크 설정은 .kio 파일로만: " + Path.GetFileName(file));
+                return;
+            }
             string action = Core.Str(req, "action");
             var ids = new List<string>();
             var arr = req.ContainsKey("ids") ? req["ids"] as System.Collections.IEnumerable : null;
@@ -795,6 +801,11 @@ namespace CoreDot
                 {
                     Engine.ClearSpooler();
                     status["message"] = "인쇄 대기열을 비웠습니다";
+                }
+                else if (action == "kiosk")   // 정해 둔 동작 하나 (KioskLogic.SystemOps — ValidateRequest 가 이미 확인)
+                {
+                    lock (statusLock) items[ids[0]] = State("done", KioskSystem.Apply(ids[0]));
+                    status["message"] = Core.Str((Dictionary<string, object>)items[ids[0]], "message");
                 }
                 else if (action == "uninstall")
                 {
@@ -919,7 +930,7 @@ namespace CoreDot
             req["ids"] = ids;
             req["by"] = Environment.UserName;
             req["auto"] = !interactive;   // 자동 업데이트 — 서비스가 이미 최신인 것은 다시 깔지 않는다
-            string ext = action == "uninstall" ? ".req" : ".json";   // 지우기는 .req — 1.0.7 서비스가 읽지 않는 이름 (Service.Run)
+            string ext = action == "uninstall" ? ".req" : action == "kiosk" ? ".kio" : ".json";   // 지우기는 .req — 1.0.7 서비스가 읽지 않는 이름 (Service.Run)
             File.WriteAllText(Path.Combine(Paths.Requests, rid + ext), Core.ToJson(req), Encoding.UTF8);
             int code = Engine.Run(Engine.Sys32("schtasks.exe"), "/Run /TN \"" + TaskPath + "\"", 30000);
             if (code != 0 && !interactive)
