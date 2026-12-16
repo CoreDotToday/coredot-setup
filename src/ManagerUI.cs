@@ -38,9 +38,20 @@ namespace CoreDot
         /// <summary>창 너비(100% 기준)를 화면에 들어가게 줄인다 — 세로로 세운 화면은 좁다 (4K 세로 300% 면 720).</summary>
         public static int Room(int want)
         {
-            int avail = (int)(Screen.PrimaryScreen.WorkingArea.Width / K) - 40;
+            int avail = (int)(WorkArea.Width / K) - 40;
             return Math.Max(360, Math.Min(want, avail));
         }
+
+        /// <summary>창 높이(100% 기준)를 화면에 들어가게 줄인다 — 1366×768 125% 면 작업 영역이 580 쯤이라 640 이 넘친다.</summary>
+        public static int RoomH(int want)
+        {
+            int avail = (int)(WorkArea.Height / K) - 20;
+            return Math.Max(300, Math.Min(want, avail));
+        }
+
+        /// <summary>화면 작업 영역. FakeWork 는 창 그림 점검(render-ui)이 다른 화면 크기를 흉내 낼 때만 쓴다.</summary>
+        public static Rectangle? FakeWork = null;
+        public static Rectangle WorkArea { get { return FakeWork ?? Screen.PrimaryScreen.WorkingArea; } }
 
         /// <summary>너비를 정하고 줄을 바꿔 쓰는 글 — 높이는 글 길이와 배율대로 (y 는 이미 바꾼 픽셀: 앞 글의 Bottom 등).
         /// 글꼴은 여기서 정한다 — 창에 넣기 전엔 창의 글꼴을 물려받지 않아 높이가 틀린다.</summary>
@@ -178,6 +189,98 @@ namespace CoreDot
             return r;
         }
 
+        public class RemoveResult { public int Fails; public bool Reboot; public List<string> Manual = new List<string>(); }
+
+        /// <summary>지우기 — 서비스(SYSTEM)에 id 만 넘긴다. 코어닷프린터는 여기(사용자 권한)에서 닫고 exe 를 지운 뒤(PrinterApp),
+        /// 서비스에는 공용 바로 가기만 맡긴다. 지운 항목은 여기서 '업데이트 안 함' 으로 둔다 (prefs 는 SYSTEM 이 쓰지 않는다).</summary>
+        public static RemoveResult Uninstall(List<Catalog.Pending> jobs, Action<string, string, string> set)
+        {
+            var r = new RemoveResult();
+            Action<string, string, string> Set = delegate(string id, string st, string msg) { if (set != null) set(id, st, msg); };
+            var ids = new List<string>();
+            foreach (var j in jobs) ids.Add(j.Id);
+            if (ids.Contains("coredotprinter"))
+            {
+                try { PrinterApp.RemoveForUser(delegate(string m) { Set("coredotprinter", "removing", m); }); }
+                catch (Exception e)
+                {
+                    Core.Log("코어닷프린터 지우기 실패: " + e);
+                    Set("coredotprinter", "error", e.Message);
+                    r.Fails++;
+                    ids.Remove("coredotprinter");   // exe 가 남았으면 바로 가기도 남긴다
+                }
+            }
+            if (ids.Count == 0) return r;
+            try
+            {
+                Core.Log("삭제 요청: " + string.Join(", ", ids.ToArray()));
+                string rid = ServiceClient.Request("uninstall", ids, true);
+                var until = DateTime.Now.AddMinutes(60);
+                Dictionary<string, object> st = null;
+                while (DateTime.Now < until)
+                {
+                    Thread.Sleep(700);
+                    st = ServiceClient.ReadStatus();
+                    if (st == null || Core.Str(st, "request") != rid) continue;
+                    var items = st["items"] as Dictionary<string, object>;
+                    if (items != null)
+                        foreach (var kv in items)
+                        {
+                            var d = kv.Value as Dictionary<string, object>;
+                            Set(kv.Key, Core.Str(d, "state"), Core.Str(d, "message"));
+                        }
+                    if (st["done"] is bool && (bool)st["done"]) break;
+                }
+                if (st == null || Core.Str(st, "request") != rid || !(st["done"] is bool && (bool)st["done"]))
+                    throw new Exception("설치 서비스가 응답하지 않습니다.");
+                if (Core.Str(st, "error") != null) throw new Exception(Core.Str(st, "error"));
+                r.Reboot = st["reboot"] is bool && (bool)st["reboot"];
+                var its = st["items"] as Dictionary<string, object>;
+                foreach (var id in ids)
+                {
+                    var d = its != null && its.ContainsKey(id) ? its[id] as Dictionary<string, object> : null;
+                    string s = Core.Str(d, "state");
+                    Core.Log("삭제 결과 " + id + ": " + s + " " + Core.Str(d, "message"));
+                    if (s == "manual") r.Manual.Add(id);
+                    else if (s != "done") { r.Fails++; if (s != "error") Set(id, "error", "지워지지 않음"); }
+                    else if (Prefs.Set(id, Prefs.Off)) Core.Log("[" + id + "] 업데이트 방식 = 업데이트 안 함 (지웠으므로)");
+                }
+            }
+            catch (Exception e)
+            {
+                Core.Log("삭제 요청 실패: " + e);
+                foreach (var id in ids) Set(id, "error", e.Message);
+                r.Fails += ids.Count;
+            }
+            return r;
+        }
+
+        /// <summary>서비스가 조용히 지우는 방법을 모르는 프로그램 — 제어판에 적힌 제거 명령을 이 사용자 화면에 그대로 띄운다
+        /// (필요하면 Windows 가 관리자 확인을 묻는다). 명령은 HKLM(관리자만 쓰기)에서 읽는다. 띄운 개수를 돌려준다.</summary>
+        public static int OpenManualUninstall(Item it)
+        {
+            int n = 0;
+            var entries = UninstallLogic.Entries(it.Detect ?? it.Name);
+            string many = UninstallLogic.SingleEntryProblem(entries, it.Detect ?? it.Name);
+            if (many != null) { Core.Log("[" + it.Id + "] " + many); return 0; }
+            foreach (var e in entries)
+            {
+                var plan = UninstallLogic.Plan(e.QuietUninstallString, e.UninstallString);
+                if (plan == null || plan.Silent || string.IsNullOrEmpty(plan.File)) continue;
+                try
+                {
+                    var psi = new ProcessStartInfo(plan.File, plan.Args ?? "");
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
+                    n++;
+                    Core.Log("[" + it.Id + "] 제거 창 띄움 (사용자 화면): " + e.UninstallString);
+                }
+                catch (Exception ex) { Core.Log("[" + it.Id + "] 제거 창 띄우기 실패: " + ex.Message); }
+            }
+            if (n > 0 && Prefs.Set(it.Id, Prefs.Off)) Core.Log("[" + it.Id + "] 업데이트 방식 = 업데이트 안 함 (지우는 중)");
+            return n;
+        }
+
         /// <summary>서비스에 '맞추기'(자동 실행 · SysWOW64 사본)만 시키고 끝나길 기다린 뒤, 닫힌 자동 실행 프로그램을 사용자 화면에 켠다.
         /// 성공하면 true.</summary>
         public static bool Ensure(CatalogData cat)
@@ -254,12 +357,15 @@ namespace CoreDot
         readonly Label head;
         readonly Button close;
         bool finished;
+        readonly bool remove;
         public bool ManagerUpdated;
+        public List<string> Manual = new List<string>();   // remove: 사용자 화면에서 지워야 하는 항목
 
-        public ProgressForm(List<Catalog.Pending> jobs, ReleaseInfo printer, CatalogData cat = null)
+        /// <param name="remove">true 면 설치 대신 지운다 ([삭제])</param>
+        public ProgressForm(List<Catalog.Pending> jobs, ReleaseInfo printer, CatalogData cat = null, bool remove = false)
         {
-            this.jobs = jobs; this.printer = printer; this.cat = cat;
-            Text = "코어닷 관리센터 — 설치";
+            this.jobs = jobs; this.printer = printer; this.cat = cat; this.remove = remove;
+            Text = remove ? "코어닷 관리센터 — 삭제" : "코어닷 관리센터 — 설치";
             Font = UI.Base;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false;
@@ -270,7 +376,7 @@ namespace CoreDot
             int stateW = Math.Max(140, w - 304), nameW = w - stateW - 4;
 
             head = new Label();
-            head.Text = "설치하는 중입니다… 창을 닫지 마세요.";
+            head.Text = remove ? "지우는 중입니다… 창을 닫지 마세요." : "설치하는 중입니다… 창을 닫지 마세요.";
             head.Font = UI.Title;
             head.AutoEllipsis = true;
             UI.Place(head, 20, 16, w, 30);
@@ -280,7 +386,7 @@ namespace CoreDot
             foreach (var j in jobs)
             {
                 var n = new Label();
-                n.Text = j.Title + "  " + (j.IsNew ? "(새로 추가) " + j.To : j.From + " → " + j.To);
+                n.Text = j.Title + "  " + (remove ? j.From + " 삭제" : j.IsNew ? "(새로 추가) " + j.To : j.From + " → " + j.To);
                 UI.Place(n, 20, y, nameW, 24);
                 n.AutoEllipsis = true;
                 Controls.Add(n);
@@ -315,13 +421,14 @@ namespace CoreDot
             if (!states.TryGetValue(id, out l)) return;
             BeginInvoke((MethodInvoker)delegate
             {
-                l.Text = (state == "done" ? "✔ " : state == "error" ? "✘ " : "… ") + msg;
-                l.ForeColor = state == "done" ? UI.Ok : state == "error" ? UI.Bad : UI.Muted;
+                l.Text = (state == "done" ? "✔ " : state == "error" ? "✘ " : state == "manual" ? "! " : "… ") + msg;
+                l.ForeColor = state == "done" ? UI.Ok : state == "error" ? UI.Bad : state == "manual" ? UI.Warn : UI.Muted;
             });
         }
 
         void Work()
         {
+            if (remove) { WorkRemove(); return; }
             var r = Updater.Install(jobs, printer, Set, true, cat);
             int fails = r.Fails;
             bool reboot = r.Reboot;
@@ -348,6 +455,32 @@ namespace CoreDot
                 {
                     head.Text = fails + "개 항목을 설치하지 못했습니다";
                     head.ForeColor = UI.Bad;
+                }
+            });
+        }
+
+        void WorkRemove()
+        {
+            var r = Updater.Uninstall(jobs, Set);
+            BeginInvoke((MethodInvoker)delegate
+            {
+                finished = true;
+                Manual = r.Manual;
+                close.Enabled = true;
+                AcceptButton = close;
+                if (r.Fails > 0) { head.Text = r.Fails + "개 항목을 지우지 못했습니다"; head.ForeColor = UI.Bad; }
+                else if (r.Manual.Count > 0) { head.Text = "제거 창에서 마저 지워 주세요"; head.ForeColor = UI.Warn; }
+                else
+                {
+                    head.Text = r.Reboot ? "지웠습니다 — PC 를 다시 시작해 주세요" : "지웠습니다";
+                    head.ForeColor = UI.Ok;
+                    if (!r.Reboot)
+                    {
+                        var timer = new System.Windows.Forms.Timer();
+                        timer.Interval = 3000;
+                        timer.Tick += delegate { timer.Stop(); Close(); };
+                        timer.Start();
+                    }
                 }
             });
         }
@@ -441,8 +574,9 @@ namespace CoreDot
             Font = UI.Base;
             StartPosition = FormStartPosition.CenterScreen;
             int w = UI.Room(1100);                        // 세로 화면이면 좁게 — 넓은 화면은 1100
-            MinimumSize = new Size(UI.S(Math.Min(1060, w)), UI.S(480));
-            Size = new Size(UI.S(w), UI.S(640));
+            int h = UI.RoomH(640);                        // 낮은 화면(1366×768 125%)이면 낮게 — 목록은 스크롤, 아래 '문제 해결' 줄은 늘 보이게
+            MinimumSize = new Size(UI.S(Math.Min(1060, w)), UI.S(Math.Min(480, h)));
+            Size = new Size(UI.S(w), UI.S(h));
 
             // 좁은 화면(세로로 세운 4K 등)은 위 단추를 둘째 줄로 내려 안내 글이 한 줄을 다 쓰게
             bool narrow = w < 900;
@@ -496,6 +630,7 @@ namespace CoreDot
             rows.Dock = DockStyle.Fill;
             rows.AutoScroll = true;
             rows.BackColor = SystemColors.Window;
+            rows.ClientSizeChanged += delegate { FitRows(); };
 
             Controls.Add(rows);
             Controls.Add(bottom);
@@ -524,7 +659,7 @@ namespace CoreDot
                 if (cat != null) foreach (var it in cat.Items) have[it.Id] = Catalog.InstalledVersion(it);
                 string app = Core.InstalledVersion();
                 bool running = Core.FindAppProcesses().Count > 0;
-                BeginInvoke((MethodInvoker)delegate
+                Post(delegate
                 {
                     busy = false;
                     pending = p;
@@ -534,10 +669,19 @@ namespace CoreDot
                         + (p.Count == 0 ? "모두 최신입니다" : p.Count + "개 항목을 설치하거나 업데이트할 수 있습니다")
                         + "  ·  " + DateTime.Now.ToString("HH:mm") + " 확인";
                     info.ForeColor = err != null ? UI.Bad : p.Count == 0 ? UI.Ok : UI.Warn;
+                    Splash.Close();   // 첫 목록이 그려졌다 (1초 안이면 채우고 닫음 · 5초가 지나면 이미 닫혔음)
                 });
             });
             t.IsBackground = true;
             t.Start();
+        }
+
+        /// <summary>일하는 스레드에서 창으로 — 그 사이 창이 닫혔으면 버린다 (닫힌 창에 BeginInvoke 하면 예외).</summary>
+        void Post(MethodInvoker m)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(m); }
+            catch (InvalidOperationException) { }   // ObjectDisposedException 포함
         }
 
         Catalog.Pending PendingFor(string id)
@@ -563,7 +707,7 @@ namespace CoreDot
             var prefs = Prefs.Load();
             rows.SuspendLayout();
             rows.Controls.Clear();
-            int y = 0;
+            built.Clear();
 
             // 코어닷프린터
             {
@@ -577,7 +721,8 @@ namespace CoreDot
                 if (app != null) btns.Add(ModeFor("coredotprinter", prefs));
                 if (app != null) btns.Add(UI.Btn("열기", delegate { Core.StartApp(false); }));
                 btns.Add(ActionButton("coredotprinter", app == null ? "설치" : p != null ? "업데이트" : null, "코어닷프린터", app, printer == null ? null : printer.Tag));
-                y = AddRow(y, "코어닷프린터", sub, status, col, btns);
+                if (app != null) btns.Add(RemoveButton("coredotprinter", "코어닷프린터", app, have));
+                AddRow("코어닷프린터", sub, status, col, btns);
             }
 
             if (cat != null)
@@ -619,17 +764,19 @@ namespace CoreDot
                         btns.Add(UI.Btn(tt.Label ?? "도구", delegate { UI.Open(tt.Path, tt.Args); }));
                     }
                     btns.Add(ActionButton(it.Id, v == null ? "설치" : p != null ? "업데이트" : "다시 설치", it.Name, v, it.Version));
+                    if (v != null) btns.Add(RemoveButton(it.Id, it.Name, v, have));
                     string sub = (it.Kind == "driver" ? "드라이버 " : "") + (v ?? "—") + (v != null && it.Version != null && p == null ? "" : "  (최신 " + it.Version + ")");
-                    y = AddRow(y, it.Name, sub, status, col, btns);
+                    AddRow(it.Name, sub, status, col, btns);
                 }
             }
 
             {
                 var p = PendingFor("manager");
                 if (p != null)
-                    y = AddRow(y, "코어닷 관리센터", Program.Version, "업데이트 있음 → " + p.To, UI.Warn,
+                    AddRow("코어닷 관리센터", Program.Version, "업데이트 있음 → " + p.To, UI.Warn,
                         new List<Control> { ActionButton("manager", "업데이트", "코어닷 관리센터", Program.Version, p.To) });
             }
+            LayoutRows();
             rows.ResumeLayout();
         }
 
@@ -648,14 +795,58 @@ namespace CoreDot
             });
         }
 
-        int AddRow(int y, string name, string sub, string status, Color col, List<Control> btns)
+        /// <summary>[삭제] — 다른 깔린 항목에 필요하면 거절, 아니면 확인을 받고 서비스에 id 만 넘겨 지운다.</summary>
+        Button RemoveButton(string id, string name, string from, Dictionary<string, string> have)
         {
-            // y 는 바꾼 픽셀. 단추 묶음은 오른쪽에 붙여(Dock) 제 너비만큼 — 너비는 줄을 목록에 넣은 뒤에 잰다(창에 들어가야 글꼴 ·
-            // 크기가 정해진다. 미리 재면 모자라 단추가 창 밖으로 나갔다). 상태 글 자리가 모자라면(세로 화면) 상태를 셋째 줄로
-            int width = rows.ClientSize.Width;
+            return UI.Btn("삭제", delegate
+            {
+                if (busy) return;
+                if (cat != null)
+                {
+                    var need = UninstallLogic.RequiredBy(cat, id, delegate(Item x) { return have.ContainsKey(x.Id) && have[x.Id] != null; });
+                    if (need.Count > 0)
+                    {
+                        string who = UninstallLogic.Names(need);
+                        Core.Log("삭제 거절 " + id + ": " + who + " 에 필요");
+                        MessageBox.Show(this, name + " 은(는) " + who + " 에 필요해서 지울 수 없습니다.\r\n먼저 " + who + " 을(를) 지우세요.",
+                            "코어닷 관리센터", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                }
+                if (MessageBox.Show(this, name + " 을(를) 지웁니다. 계속할까요?", "코어닷 관리센터",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                var jobs = new List<Catalog.Pending> { new Catalog.Pending { Id = id, Title = name, From = from } };
+                List<string> manual;
+                using (var f = new ProgressForm(jobs, printer, cat, true))
+                {
+                    f.ShowDialog(this);
+                    manual = f.Manual;
+                }
+                foreach (var mid in manual)
+                {
+                    var it = cat == null ? null : cat.Find(mid);
+                    if (it == null) continue;
+                    MessageBox.Show(this, it.Name + " 은(는) 조용히 지울 수 없어 제거 창을 띄웁니다.\r\n창의 안내대로 지운 뒤 [새 버전 확인] 을 눌러 주세요.",
+                        "코어닷 관리센터", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (Updater.OpenManualUninstall(it) == 0)
+                        MessageBox.Show(this, "제거 창을 띄우지 못했습니다. 설정 › 앱 에서 " + it.Name + " 을(를) 지워 주세요.", "코어닷 관리센터");
+                }
+                Reload();
+            });
+        }
+
+        class RowSpec { public Panel Row; public FlowLayoutPanel Flow; public string Name, Sub, Status; public Color Col; public Label N, S, St, Line; }
+        readonly List<RowSpec> built = new List<RowSpec>();
+        bool wideRows, fitting;
+        int nameCol;
+
+        /// <summary>줄을 넣고 단추 묶음 너비를 잰다. 글 · 자리는 모든 줄을 넣은 뒤 LayoutRows 가 한 번에 정한다.</summary>
+        public void AddRow(string name, string sub, string status, Color col, List<Control> btns)
+        {
+            // 단추 묶음은 오른쪽에 붙여(Dock) 제 너비만큼 — 너비는 줄을 목록에 넣은 뒤에 잰다(창에 들어가야 글꼴 ·
+            // 크기가 정해진다. 미리 재면 모자라 단추가 창 밖으로 나갔다)
             var row = new Panel();
-            row.SetBounds(0, y, width, UI.S(58));
-            row.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+            row.SetBounds(0, 0, rows.ClientSize.Width, UI.S(58));
             row.Padding = new Padding(0, UI.S(13), UI.S(14), 0);
             var flow = new FlowLayoutPanel();
             flow.FlowDirection = FlowDirection.RightToLeft;
@@ -667,38 +858,85 @@ namespace CoreDot
             row.Controls.Add(flow);   // 먼저 넣어 맨 위에 — 글이 단추를 덮지 않게
             rows.Controls.Add(row);
             row.PerformLayout();
-            int flowX = width - UI.S(14) - flow.Width;
-            bool wide = flowX - UI.S(254 + 8) >= UI.S(160);
-            int height = UI.S(wide ? 58 : 82);
-            row.Height = height;
-            int nameW = wide ? UI.S(230) : Math.Max(UI.S(120), flowX - UI.S(18 + 8));
-            var n = new Label();
-            n.Text = name;
-            n.Font = UI.Bold;
-            n.SetBounds(UI.S(18), UI.S(8), nameW, UI.S(22));
-            n.AutoEllipsis = true;
-            row.Controls.Add(n);
-            var s = new Label();
-            s.Text = sub;
-            s.Font = UI.Small;
-            s.ForeColor = UI.Muted;
-            s.SetBounds(UI.S(18), UI.S(31), nameW, UI.S(20));
-            s.AutoEllipsis = true;
-            row.Controls.Add(s);
-            var st = new Label();
-            st.Text = status;
-            st.ForeColor = col;
-            if (wide) st.SetBounds(UI.S(254), UI.S(18), flowX - UI.S(254 + 8), UI.S(22));
-            else st.SetBounds(UI.S(18), UI.S(54), width - UI.S(36), UI.S(22));
-            st.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
-            st.AutoEllipsis = true;
-            row.Controls.Add(st);
-            var line = new Label();
-            line.BorderStyle = BorderStyle.Fixed3D;
-            line.SetBounds(UI.S(12), height - UI.S(2), width - UI.S(24), UI.S(2));
-            line.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
-            row.Controls.Add(line);
-            return y + height;
+            built.Add(new RowSpec { Row = row, Flow = flow, Name = name, Sub = sub, Status = status, Col = col });
+        }
+
+        /// <summary>상태 글 자리를 창 하나에 한 번만 정한다 — 단추가 가장 많은 줄에도 상태 칸(160)이 남으면 모두 가운데 칸,
+        /// 아니면 모두 셋째 줄 (줄마다 다르면 들쭉날쭉했다). 가운데 칸이면 이름 칸 너비도 모든 줄이 같다.</summary>
+        public void LayoutRows()
+        {
+            int width = rows.ClientSize.Width;
+            int minFlowX = width, need = 0;
+            foreach (var r in built)
+            {
+                minFlowX = Math.Min(minFlowX, width - UI.S(14) - r.Flow.Width);
+                need = Math.Max(need, Math.Max(TextRenderer.MeasureText(r.Name ?? "", UI.Bold).Width, TextRenderer.MeasureText(r.Sub ?? "", UI.Small).Width) + UI.S(4));
+            }
+            // 가운데 칸: 이름 칸은 가장 긴 이름만큼 (적어도 230) — 그래도 모든 줄에 상태 칸 160 이 남을 때만.
+            // 스크롤 막대가 생길 만큼 줄이 많으면 그 너비도 빼고 잰다 (생기고 나서 모자라지 않게)
+            nameCol = Math.Max(UI.S(230), need);
+            int bar = built.Count * UI.S(58) > rows.ClientSize.Height ? SystemInformation.VerticalScrollBarWidth : 0;
+            wideRows = minFlowX - bar - (UI.S(18 + 6 + 8) + nameCol) >= UI.S(160);
+            foreach (var r in built)
+            {
+                r.N = new Label { Text = r.Name, Font = UI.Bold, AutoEllipsis = true };
+                r.S = new Label { Text = r.Sub, Font = UI.Small, ForeColor = UI.Muted, AutoEllipsis = wideRows };   // 셋째 줄 배치면 줄을 바꿔 다 보이게
+                r.St = new Label { Text = r.Status, ForeColor = r.Col, AutoEllipsis = true };
+                r.Line = new Label { BorderStyle = BorderStyle.Fixed3D };
+                r.Row.Controls.Add(r.N);
+                r.Row.Controls.Add(r.S);
+                r.Row.Controls.Add(r.St);
+                r.Row.Controls.Add(r.Line);
+            }
+            FitRows();
+        }
+
+        /// <summary>줄의 자리 · 크기를 모두 여기서 정한다 — 처음 그릴 때, 스크롤 막대가 생기거나 창 크기가 바뀔 때마다.
+        /// Anchor 에 맡기지 않는다: 스크롤되는 목록 안에서는 막대가 생겼다 없어질 때 Anchor 가 너비를 두 번 줄여 줄 끝이 어긋났다.</summary>
+        void FitRows()
+        {
+            if (fitting || built.Count == 0 || built[0].N == null) return;
+            fitting = true;
+            try
+            {
+                for (int pass = 0; pass < 2; pass++)   // 줄 높이가 바뀌어 스크롤 막대가 생기면(너비가 줆) 한 번 더
+                {
+                    int w = rows.ClientSize.Width;
+                    int y = rows.AutoScrollPosition.Y;
+                    foreach (var r in built)
+                    {
+                        if (r.Row.IsDisposed) continue;
+                        int flowX = w - UI.S(14) - r.Flow.Width;
+                        int nameW = wideRows ? nameCol : Math.Max(UI.S(120), flowX - UI.S(18 + 8));
+                        r.N.SetBounds(UI.S(18), UI.S(8), nameW, UI.S(22));
+                        int subH = UI.S(20);
+                        if (!wideRows)
+                        {
+                            int h2 = TextRenderer.MeasureText(r.Sub ?? "", UI.Small, new Size(nameW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height;
+                            subH = Math.Max(subH, h2 + UI.S(2));
+                        }
+                        r.S.SetBounds(UI.S(18), UI.S(31), nameW, subH);
+                        int h;
+                        if (wideRows)
+                        {
+                            int statusX = UI.S(18 + 6) + nameCol;
+                            r.St.SetBounds(statusX, UI.S(18), Math.Max(UI.S(40), flowX - statusX - UI.S(8)), UI.S(22));
+                            h = UI.S(58);
+                        }
+                        else
+                        {
+                            int sy = UI.S(31) + subH + UI.S(3);   // 부제가 한 줄이면 54 (예전과 같음)
+                            r.St.SetBounds(UI.S(18), sy, w - UI.S(36), UI.S(22));
+                            h = sy + UI.S(22 + 6);
+                        }
+                        r.Row.SetBounds(0, y, w, h);
+                        r.Line.SetBounds(UI.S(12), h - UI.S(2), w - UI.S(24), UI.S(2));
+                        y += h;
+                    }
+                    if (rows.ClientSize.Width == w) break;
+                }
+            }
+            finally { fitting = false; }
         }
 
         void InstallAll()
@@ -709,6 +947,10 @@ namespace CoreDot
 
         void RunJobs(List<Catalog.Pending> jobs)
         {
+            // [삭제] 가 '업데이트 안 함' 으로 둔 것을 다시 깔면 자동 업데이트로 되돌린다 (README: [설치] 하면 그때부터 자동 업데이트 대상)
+            foreach (var j in jobs)
+                if (j.IsNew && j.Id != "manager" && Prefs.Get(j.Id) == Prefs.Off && Prefs.Set(j.Id, Prefs.Auto))
+                    Core.Log("[" + j.Id + "] 다시 설치 — 업데이트 방식을 자동으로 되돌림");
             using (var f = new ProgressForm(jobs, printer, cat))
             {
                 f.ShowDialog(this);

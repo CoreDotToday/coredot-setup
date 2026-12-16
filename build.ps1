@@ -15,8 +15,11 @@ $refs = 'System.dll', 'System.Core.dll', 'Microsoft.CSharp.dll', 'System.Drawing
         'System.Web.Extensions.dll', 'System.Management.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll' |
         ForEach-Object { "/r:$_" }
 $files = Get-ChildItem $src -Filter *.cs | ForEach-Object { $_.FullName }
+# 켤 때 화면 그림 (코어닷프린트와 같은 파일 — 색 · 모양 그대로) 을 exe 안에 넣는다 → 파일 하나 그대로
+$res = Get-ChildItem (Join-Path $src 'assets\splash') -Filter *.png | ForEach-Object { "/resource:$($_.FullName),CoreDot.splash.$($_.Name)" }
+if (@($res).Count -lt 2) { throw 'src\assets\splash 의 background.png · logo.png 가 없습니다' }
 $cargs = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001',
-           "/win32manifest:$(Join-Path $src 'app.manifest')", "/out:$out") + $refs + $files
+           "/win32manifest:$(Join-Path $src 'app.manifest')", "/out:$out") + $refs + $res + $files
 & $csc @cargs
 if ($LASTEXITCODE -ne 0) { throw '컴파일 실패' }
 $ver = [regex]::Match((Get-Content (Join-Path $src 'Program.cs') -Raw -Encoding UTF8), 'Version = "([^"]+)"').Groups[1].Value

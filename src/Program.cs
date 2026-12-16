@@ -15,7 +15,7 @@ namespace CoreDot
 {
     static class Program
     {
-        public const string Version = "1.0.7";
+        public const string Version = "1.0.8";
 
         [STAThread]
         static int Main(string[] args)
@@ -69,7 +69,9 @@ namespace CoreDot
             using (var m = new Mutex(true, @"Local\CoreDotManagerHub", out created))
             {
                 if (!created) return 0;
+                Splash.Show("관리센터를 여는 중입니다");   // 첫 목록을 그리면 닫힘 (1~5초) — HubForm.Reload
                 Application.Run(new HubForm());
+                Splash.CloseNow();
             }
             return 0;
         }

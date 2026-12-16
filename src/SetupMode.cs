@@ -66,22 +66,39 @@ namespace CoreDot
             Core.Log("==== 코어닷 관리센터 " + Program.Version + " 설치 시작 (" + SelfPath() + ")");
 
             CatalogData cat = null;
-            Form splash = null;
-            if (!silent)
+            Exception fetchError = null;
+            // 목록은 따로 받는다 — 켤 때 화면은 1~5초만, 그 뒤에도 못 받았으면 작은 '받는 중' 상자로 바꿔 기다린다
+            var fetch = new Thread(delegate()
             {
-                splash = Splash("프로그램 목록을 받는 중…");
-                splash.Show();
-                Application.DoEvents();
+                try { cat = Catalog.Fetch(); } catch (Exception e) { fetchError = e; }
+            });
+            fetch.IsBackground = true;
+            fetch.Start();
+            if (silent) fetch.Join();
+            else
+            {
+                CoreDot.Splash.Show("설치를 준비하고 있습니다");
+                Form wait = null;
+                while (fetch.IsAlive || (CoreDot.Splash.IsOpen && CoreDot.Splash.ElapsedMs < CoreDot.Splash.MinMs))
+                {
+                    Application.DoEvents();
+                    if (!CoreDot.Splash.IsOpen && wait == null && fetch.IsAlive)
+                    {
+                        wait = Splash("프로그램 목록을 받는 중…");
+                        wait.Show();
+                    }
+                    fetch.Join(30);
+                }
+                fetch.Join();   // 끝난 스레드 — cat · fetchError 를 확실히 본다
+                CoreDot.Splash.CloseNow();
+                if (wait != null) wait.Close();
             }
-            try { cat = Catalog.Fetch(); }
-            catch (Exception e)
+            if (fetchError != null)
             {
-                if (splash != null) splash.Close();
-                Core.Log("목록 실패: " + e.Message);
-                if (!silent) MessageBox.Show(e.Message, "코어닷 관리센터 설치", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Core.Log("목록 실패: " + fetchError.Message);
+                if (!silent) MessageBox.Show(fetchError.Message, "코어닷 관리센터 설치", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
-            if (splash != null) splash.Close();
 
             var steps = BuildSteps(cat, only);
             if (silent)
@@ -205,25 +222,84 @@ namespace CoreDot
         }
 
         /// <summary>ProgramData\CoreDot 권한: SYSTEM · 관리자만 쓰기, 사용자는 읽기 — 받은 설치 파일을 사용자가 바꿔치기 못 하게.
-        /// requests 만 사용자 쓰기 ('설치해 줘' 를 적는 곳, 서비스는 여기서 id 만 읽는다).
-        /// 폴더에만 상속 권한을 걸고 안의 것은 /reset 으로 물려받게 한다 — 파일에 (OI)(CI) 를 직접 걸면 icacls 가 실패해
-        /// 권한이 빈 파일이 남는다 (1.0.0 · 1.0.1 의 install.log). 설치기 · 서비스가 시작할 때마다 불러 그런 PC 도 고친다.</summary>
+        /// requests · prefs 만 사용자 쓰기 ('설치해 줘' · 업데이트 방식, 서비스는 requests 에서 id 만 읽는다).
+        ///
+        /// 권한은 방식(AclScheme)이 바뀌었을 때만 한 번 다시 건다 (acl.txt, 관리자만 쓰기). 예전 판은 서비스가 돌 때마다
+        /// SYSTEM 으로 'DataDir\* /reset /T' 를 했는데, 그것은 사용자가 requests · prefs 에 둔 하드 링크 · 링크의 '대상' 파일
+        /// 권한까지 바꾼다 (예: 시스템 파일을 Users 읽기로). 그래서:
+        ///  - /reset /T 는 관리자만 쓰는 하위(cache · logs · 파일)에만 — 1.0.0 · 1.0.1 의 권한이 빈 install.log 도 여기서 고쳐진다
+        ///  - requests · prefs 는 위에서 상속받지 않게 따로 권한을 건다 (DataDir 를 바꿔도 그 안으로 번지지 않게) —
+        ///    걸기 전에 안의 링크 · 하드 링크 · 하위 폴더를 치운다 (SafePath.CleanUserDir)
+        ///  - 사용자: 폴더에는 읽기 + 파일 만들기(WD)만 (폴더를 지우거나 이름을 바꾸지 못하게), 안의 파일은 고치기 · 지우기
+        /// 설치기 · 서비스가 시작할 때마다 부르지만, 방식이 같으면 연결(정션) 검사만 하고 끝난다.</summary>
         public static void EnsureDataDir()
         {
+            // 방식 3: 1.0.7 의 Users (OI)(CI)M 을 /remove:g 로 지움 · 잠근 뒤 치우기 · (OI)(NP)(IO)M
+            const string AclScheme = "3";
             try
             {
                 Directory.CreateDirectory(Paths.DataDir);
-                string icacls = Engine.Sys32("icacls.exe");
-                Engine.Run(icacls, "\"" + Paths.DataDir + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q", 60000);
-                Engine.Run(icacls, "\"" + Paths.DataDir + "\\*\" /reset /T /C /Q", 120000);
+                // 사용자가 쓸 수 있는 하위 폴더가 연결(정션)로 바뀌어 있으면 연결만 지운다 — 비-재귀 RemoveDirectory 는 정션 자체만
+                // 지우고 대상은 건드리지 않는다
+                foreach (var d in new[] { Paths.Requests, Prefs.Dir, Paths.Cache, Path.GetDirectoryName(Paths.ServiceLog) })
+                {
+                    if (!SafePath.IsReparse(d)) continue;
+                    try { Directory.Delete(d, false); Core.Log("[보안] 연결로 바뀐 폴더를 지움 (대상은 그대로): " + d); }
+                    catch (Exception e) { Core.Log("[보안] 연결 폴더 지우기 실패 " + d + ": " + e.Message); throw; }
+                }
+                // 새로 만드는 사용자 폴더는 DataDir 에서 읽기만 물려받는다 — 그대로 두면 관리센터가 요청을 못 쓴다. 그래서 새로 만들었으면
+                // acl.txt 와 상관없이 권한을 다시 건다
+                bool fresh = !Directory.Exists(Paths.Requests) || !Directory.Exists(Prefs.Dir);
                 Directory.CreateDirectory(Paths.Cache);
                 Directory.CreateDirectory(Paths.Requests);
                 Directory.CreateDirectory(Path.GetDirectoryName(Paths.ServiceLog));
-                Engine.Run(icacls, "\"" + Paths.Requests + "\" /grant *S-1-5-32-545:(OI)(CI)M /C /Q", 60000);
                 Directory.CreateDirectory(Prefs.Dir);   // 항목별 업데이트 방식 — 관리센터 창(사용자 권한)에서 바꾼다
-                Engine.Run(icacls, "\"" + Prefs.Dir + "\" /grant *S-1-5-32-545:(OI)(CI)M /C /Q", 60000);
+
+                string mark = Path.Combine(Paths.DataDir, "acl.txt");
+                string have = null;
+                try { if (File.Exists(mark) && !SafePath.IsReparse(mark)) have = File.ReadAllText(mark).Trim(); } catch { }
+                if (have == AclScheme && !fresh) return;
+
+                Core.Log("ProgramData 권한 맞추기 (방식 " + (have ?? "없음") + " → " + AclScheme + (fresh ? ", 사용자 폴더 새로 만듦" : "") + ")");
+                string icacls = Engine.Sys32("icacls.exe");
+                int bad = 0;
+                // 1) 사용자 폴더: 먼저 잠그고(상속 끊기 · 예전 Users 권한 지우기 · 읽기만) 안을 치운 뒤 최종 권한 — 치우는 동안 새 링크를 못 만든다.
+                //    따로 떼어 두므로 그 다음 DataDir 를 바꿔도 안으로 번지지 않는다
+                foreach (var d in new[] { Paths.Requests, Prefs.Dir })
+                {
+                    foreach (var a in UserDirAcl(d, false)) if (Engine.Run(icacls, a, 60000) != 0) bad++;
+                    SafePath.CleanUserDir(d);
+                    foreach (var a in UserDirAcl(d, true)) if (Engine.Run(icacls, a, 60000) != 0) bad++;
+                }
+                // 2) DataDir 와 관리자만 쓰는 하위
+                if (Engine.Run(icacls, "\"" + Paths.DataDir + "\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q", 60000) != 0) bad++;
+                var skip = new[] { Path.GetFullPath(Paths.Requests), Path.GetFullPath(Prefs.Dir) };
+                foreach (var e in Directory.GetFileSystemEntries(Paths.DataDir))
+                {
+                    if (Array.IndexOf(skip, Path.GetFullPath(e)) >= 0 || SafePath.IsReparse(e)) continue;
+                    bool dir = Directory.Exists(e);
+                    if (Engine.Run(icacls, "\"" + e + "\" /reset" + (dir ? " /T" : "") + " /C /Q", 120000) != 0) bad++;
+                }
+                if (bad == 0) { File.WriteAllText(mark, AclScheme); Core.Log("ProgramData 권한 맞춤"); }
+                else Core.Log("ProgramData 권한 맞추기 중 " + bad + "개 실패 — 다음에 다시");
             }
             catch (Exception e) { Core.Log("ProgramData 권한 설정 실패: " + e.Message); }
+        }
+
+        /// <summary>사용자 폴더(requests · prefs) 권한을 거는 icacls 인자. final=false: 잠그기 — 상속을 끊고(SYSTEM · 관리자 모든 권한),
+        /// 예전 판이 건 Users (OI)(CI)M 같은 명시 권한을 지우고(/remove:g — /grant:r 만으로는 상속 ACE 이 아닌 다른 꼴의 Users 항목이
+        /// 남았다), Users 는 읽기만. final=true: Users 에 폴더 '파일 만들기'(WD) + 바로 안의 파일만 고치기(OI)(NP)(IO)M —
+        /// NP 라 하위 폴더 안으로는 번지지 않는다.</summary>
+        public static string[] UserDirAcl(string d, bool final)
+        {
+            string q = "\"" + d + "\"";
+            if (final) return new[] { q + " /grant:r *S-1-5-32-545:(RX,WD) *S-1-5-32-545:(OI)(NP)(IO)M /C /Q" };
+            return new[]
+            {
+                q + " /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q",
+                q + " /remove:g *S-1-5-32-545 /C /Q",
+                q + " /grant:r *S-1-5-32-545:(RX) /C /Q",
+            };
         }
 
         // ---------------------------------------------------------------- 작업 · 바로 가기 · 제어판
@@ -466,7 +542,8 @@ namespace CoreDot
             return false;
         }
 
-        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "코어닷투데이 프린터서버";
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = PrinterRunName;
+        public const string PrinterRunName = "코어닷투데이 프린터서버";   // 코어닷프린터 앱이 HKCU Run 에 적는 이름 (삭제 때도 씀)
 
         static string RunValue()
         {
@@ -538,10 +615,11 @@ namespace CoreDot
         readonly Label[] states;
         readonly CheckBox[] picks;
         readonly ComboBox[] modes;
-        readonly Label head;
+        readonly Label head, note;
         readonly Button go, close;
         readonly ProgressBar bar;
         bool running;
+        const string NoteText = "설치할 것과 업데이트 방식(자동 · 알림만 · 안 함)을 고르세요. 관리센터는 늘 자동 업데이트됩니다. 고르지 않은 것은 알리지 않으며, 나중에 관리센터 창에서 설치 · 변경할 수 있습니다.";
 
         public SetupForm(List<SetupStep> steps)
         {
@@ -555,7 +633,13 @@ namespace CoreDot
             // 자리 · 크기는 100% 기준 숫자를 UI.S 로 바꾼다 — 4K 세로 키오스크(배율 300%)에서 글자가 칸에 잘리고 체크 표시가 안 보였다.
             // 세로 화면은 좁아 글 너비(w)를 화면에 맞춰 줄이고, 줄이 모자란 만큼은 상태 칸이 줄어든다
             int w = UI.Room(740) - 40;                    // 넓은 화면은 700
-            int stateW = Math.Max(140, w - 398), nameW = w - stateW - 144;
+            // 이름 칸은 가장 긴 이름에 맞춘다 (상태 칸은 적어도 140) — 그래도 모자라면(좁은 화면) 그 줄만 두 줄로 쓴다
+            int box = (int)(UI.Base.Height * 1.2) + 4;   // 체크 상자 그림 자리 (픽셀)
+            int needPx = 0;
+            foreach (var st in steps)
+                needPx = Math.Max(needPx, TextRenderer.MeasureText(st.Title, UI.Base).Width + (st.Optional ? box : UI.S(4)) + UI.S(4));
+            int nameW = Math.Max(160, Math.Min(w - 144 - 140, (int)Math.Ceiling(needPx / UI.K)));
+            int stateW = w - nameW - 144;
 
             head = new Label();
             head.Text = "설치할 드라이버 · 프로그램을 고르세요";
@@ -563,25 +647,28 @@ namespace CoreDot
             head.AutoEllipsis = true;
             UI.Place(head, 20, 14, w, 28);
             Controls.Add(head);
-            var sub = UI.Wrap("설치할 것과 업데이트 방식(자동 · 알림만 · 안 함)을 고르세요. 관리센터는 늘 자동 업데이트됩니다. 고르지 않은 것은 알리지 않으며, 나중에 관리센터 창에서 설치 · 변경할 수 있습니다.",
+            note = UI.Wrap(NoteText,
                 20, UI.S(44), w, UI.Small);
-            sub.ForeColor = UI.Muted;
-            Controls.Add(sub);
+            note.ForeColor = UI.Muted;
+            Controls.Add(note);
 
             states = new Label[steps.Count];
             picks = new CheckBox[steps.Count];
             modes = new ComboBox[steps.Count];
-            int y = sub.Bottom + UI.S(8), line = UI.S(28);   // 바꾼 픽셀
+            int y = note.Bottom + UI.S(8);   // 바꾼 픽셀
             for (int i = 0; i < steps.Count; i++)
             {
                 var step = steps[i];
+                bool two = TextRenderer.MeasureText(step.Title, UI.Base).Width + (step.Optional ? box : UI.S(4)) > UI.S(nameW);
+                int rowH = two ? 46 : 24, line = UI.S(two ? 50 : 28);
                 if (step.Optional)
                 {
                     var c = new CheckBox();
                     c.Text = step.Title;
                     c.Checked = step.Selected;
-                    c.AutoEllipsis = true;
-                    c.SetBounds(UI.S(20), y, UI.S(nameW), UI.S(24));
+                    c.AutoEllipsis = !two;                // 두 줄이면 줄을 바꿔 다 보이게
+                    c.TextAlign = ContentAlignment.MiddleLeft;
+                    c.SetBounds(UI.S(20), y, UI.S(nameW), UI.S(rowH));
                     var mb = UI.ModeBox(step.Mode, delegate(string m) { step.Mode = m; });
                     mb.SetBounds(UI.S(24 + nameW), y - UI.S(1), UI.S(130), UI.S(24));
                     mb.Enabled = step.Selected;
@@ -595,8 +682,8 @@ namespace CoreDot
                 {
                     var n = new Label();
                     n.Text = step.Title;
-                    n.SetBounds(UI.S(24), y, UI.S(nameW - 4), UI.S(24));
-                    n.AutoEllipsis = true;
+                    n.SetBounds(UI.S(24), y, UI.S(nameW - 4), UI.S(rowH));
+                    n.AutoEllipsis = !two;
                     Controls.Add(n);
                 }
                 var s = new Label();
@@ -654,13 +741,18 @@ namespace CoreDot
                     AcceptButton = close;
                     if (all)
                     {
+                        note.Text = NoteText;   // [다시 시도] 로 끝까지 됐으면 빨간 안내를 되돌린다
+                        note.ForeColor = UI.Muted;
                         head.Text = SetupMode.NeedReboot ? "설치 완료 — PC 를 다시 시작해 주세요" : "설치가 모두 끝났습니다";
                         head.ForeColor = UI.Ok;
                     }
                     else
                     {
-                        head.Text = "일부를 설치하지 못했습니다 (✘ 확인) — 관리센터에서 다시 설치할 수 있습니다";
+                        // 제목은 짧게 (세로 화면 720 너비에서도 다 보이게), 자세한 것은 줄을 바꾸는 아래 글에
+                        head.Text = "일부를 설치하지 못했습니다";
                         head.ForeColor = UI.Bad;
+                        note.Text = "✘ 표시된 항목을 확인하세요. [다시 시도] 하거나, 나중에 관리센터 창에서 다시 설치할 수 있습니다.";
+                        note.ForeColor = UI.Bad;
                         go.Text = "다시 시도";
                         go.Enabled = true;
                         foreach (var c in picks) if (c != null) c.Enabled = true;

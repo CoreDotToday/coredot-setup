@@ -16,7 +16,7 @@ using System.Threading;
 
 namespace CoreDot
 {
-    public class Engine
+    public partial class Engine
     {
         public Action<string, string, string> Report;   // (id, state, message) — state: downloading/installing/done/error/skipped
         public bool NeedReboot;
@@ -291,25 +291,38 @@ namespace CoreDot
             catch (Exception e) { Core.Log("[" + it.Id + "] 자동 실행 등록 실패: " + e.Message); }
         }
 
-        /// <summary>모든 사용자(+ 공용 · SYSTEM)의 '시작 프로그램' 폴더에서 그 바로 가기를 지운다 — HKLM Run 과 겹쳐 두 번 켜지지 않게.</summary>
+        /// <summary>모든 사용자(+ 공용 · SYSTEM)의 '시작 프로그램' 폴더에서 그 바로 가기를 지운다 — HKLM Run 과 겹쳐 두 번 켜지지 않게.
+        /// SYSTEM 으로 사용자 프로필 안을 지우므로 연결을 따라가지 않는다 (SafePath.DeleteFileUnder): 프로필부터 Startup 까지 어느
+        /// 폴더도 연결(정션 등)이 아니고, 파일도 연결 · 하드 링크가 아니며 실제 위치가 그 프로필 안일 때만, 연 손잡이로 지운다.
+        /// (사용자가 자기 Startup 을 다른 폴더로 가는 정션으로 바꿔 SYSTEM 이 엉뚱한 곳의 같은 이름 파일을 지우게 할 수 있었다)</summary>
         static void RemoveStartupLinks(string id, string link)
         {
             if (string.IsNullOrEmpty(link)) return;
             if (!link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) link += ".lnk";
+            if (Path.GetFileName(link) != link) { Core.Log("[" + id + "] startupLink 이름이 이상해 건너뜀: " + link); return; }
             const string rel = @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
-            var dirs = new List<string>();
-            dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
-            dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\config\systemprofile\" + rel));
+            var places = new List<KeyValuePair<string, string>>();   // (믿는 뿌리, 그 아래 Startup 까지의 상대 경로)
+            places.Add(new KeyValuePair<string, string>(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), ""));
+            places.Add(new KeyValuePair<string, string>(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"System32\config\systemprofile"), rel));
             try
             {
                 string users = Path.GetDirectoryName(Environment.GetEnvironmentVariable("PUBLIC") ?? @"C:\Users\Public");
-                foreach (var u in Directory.GetDirectories(users)) dirs.Add(Path.Combine(u, rel));
+                foreach (var u in Directory.GetDirectories(users))
+                {
+                    if (SafePath.IsReparse(u)) continue;   // 'All Users' · 'Default User' 같은 연결 — 진짜 프로필이 아님
+                    places.Add(new KeyValuePair<string, string>(u, rel));
+                }
             }
             catch (Exception e) { Core.Log("사용자 폴더 목록 실패: " + e.Message); }
-            foreach (var d in dirs)
+            foreach (var pl in places)
             {
-                string f = Path.Combine(d, link);
-                try { if (File.Exists(f)) { File.Delete(f); Core.Log("[" + id + "] 시작 프로그램 바로 가기 지움 (HKLM Run 으로 대신): " + f); } }
+                string f = Path.Combine(pl.Value.Length == 0 ? pl.Key : Path.Combine(pl.Key, pl.Value), link);
+                try
+                {
+                    string r = SafePath.DeleteFileUnder(pl.Key, pl.Value, link);
+                    if (r == "deleted") Core.Log("[" + id + "] 시작 프로그램 바로 가기 지움 (HKLM Run 으로 대신): " + f);
+                    else if (r != "missing") Core.Log("[" + id + "] [보안] 바로 가기 건드리지 않음 (" + r + "): " + f);
+                }
                 catch (Exception e) { Core.Log("[" + id + "] 바로 가기 지우기 실패 " + f + ": " + e.Message); }
             }
         }
@@ -355,6 +368,7 @@ namespace CoreDot
             {
                 var a = it.Autostart;
                 if (a == null || !File.Exists(a.Path)) continue;
+                if (Catalog.InstalledVersion(it) == null) continue;   // 지운 항목 (드라이버를 지워도 System32 의 Watchman.exe 는 남을 수 있다)
                 try
                 {
                     bool running = false;
@@ -637,6 +651,13 @@ namespace CoreDot
         /// <param name="started">프로세스가 뜨면 PID 를 알려 준다 (하위 설치 감시용)</param>
         public static int Run(string file, string args, int timeoutMs, Action<int> started)
         {
+            return Run(file, args, timeoutMs, started, null, false);
+        }
+
+        /// <param name="capture">출력을 여기에도 모은다 (null 이면 안 모음)</param>
+        /// <param name="quietOutput">출력을 로그에 줄마다 적지 않는다 (예: pnputil /enum-drivers — 수백 줄)</param>
+        public static int Run(string file, string args, int timeoutMs, Action<int> started, StringBuilder capture, bool quietOutput)
+        {
             Core.Log("> " + Path.GetFileName(file) + " " + args);
             var psi = new ProcessStartInfo(file, args);
             psi.UseShellExecute = false;
@@ -649,7 +670,11 @@ namespace CoreDot
             using (var p = new Process())
             {
                 p.StartInfo = psi;
-                p.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (!string.IsNullOrWhiteSpace(e.Data)) Core.Log("    " + e.Data); };
+                p.OutputDataReceived += delegate(object o, DataReceivedEventArgs e)
+                {
+                    if (e.Data != null && capture != null) lock (capture) capture.AppendLine(e.Data);
+                    if (!quietOutput && !string.IsNullOrWhiteSpace(e.Data)) Core.Log("    " + e.Data);
+                };
                 p.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e) { if (!string.IsNullOrWhiteSpace(e.Data)) Core.Log("    ! " + e.Data); };
                 p.Start();
                 if (started != null) { try { started(p.Id); } catch { } }
@@ -694,10 +719,17 @@ namespace CoreDot
                 if (!created) { m.WaitOne(TimeSpan.FromMinutes(60)); }
                 try
                 {
-                    // 늦게 온 요청까지 다 처리
+                    // 늦게 온 요청까지 다 처리. requests 는 사용자도 쓰는 폴더 — 연결(정션)로 바뀌었으면 손대지 않는다 (SafePath)
                     for (int round = 0; round < 20 && !handedOff; round++)
                     {
-                        var files = Directory.GetFiles(Paths.Requests, "*.json");
+                        string dir = SafePath.TrustedChildDir(Paths.DataDir, Paths.Requests);
+                        if (dir == null) { Core.Log("[보안] requests 폴더를 믿을 수 없어 요청을 처리하지 않음"); break; }
+                        requestsFinal = dir;
+                        // *.json = 설치 · 맞추기 · 대기열 (1.0.7 까지와 같음), *.req = 지우기 — 1.0.7 서비스는 *.req 를 읽지 않으므로
+                        // 새 판으로 바뀌는 사이에 옛 서비스가 지우기 요청을 '설치' 로 잘못 처리하는 일이 없다
+                        var list = new List<string>(Directory.GetFiles(Paths.Requests, "*.json"));
+                        foreach (var f in Directory.GetFiles(Paths.Requests, "*.req")) if (f.EndsWith(".req", StringComparison.OrdinalIgnoreCase)) list.Add(f);
+                        var files = list.ToArray();
                         if (files.Length == 0) break;
                         Array.Sort(files, delegate(string a, string b) { return File.GetCreationTimeUtc(a).CompareTo(File.GetCreationTimeUtc(b)); });
                         foreach (var f in files) { Handle(f); if (handedOff) break; }
@@ -710,16 +742,32 @@ namespace CoreDot
 
         // 관리센터를 새 판으로 바꾼 뒤 남은 항목은 새 판이 맡도록 넘긴다 (예전 판이 계속 설치하면 새 판의 고친 점이 안 먹는다)
         static bool handedOff;
+        static string requestsFinal;   // requests 폴더의 실제 위치 (확인한 것)
 
         static void Handle(string file)
         {
-            Dictionary<string, object> req;
-            try { req = Core.ParseJson(File.ReadAllText(file, Encoding.UTF8)); }
-            catch (Exception e) { Core.Log("요청 읽기 실패 " + file + ": " + e.Message); Core.TryDelete(file); return; }
-            Core.TryDelete(file);
-
             string rid = Path.GetFileNameWithoutExtension(file);
-            string action = Core.Str(req, "action") ?? "install";
+            if (!UninstallLogic.ValidRequestId(rid))
+            {
+                Core.Log("[보안] 요청 파일 이름이 이상해 무시하고 지움: " + Path.GetFileName(file));
+                try { SafePath.ReadAndDelete(file, requestsFinal); } catch (Exception e) { Core.Log("  지우기 실패: " + e.Message); }
+                return;
+            }
+            Dictionary<string, object> req;
+            try
+            {
+                string text = SafePath.ReadAndDelete(file, requestsFinal);   // 연결 · 하드 링크 · 다른 위치면 null (읽지도 지우지도 않음)
+                if (text == null) return;
+                req = Core.ParseJson(text);
+                if (req == null) throw new Exception("빈 요청");
+            }
+            catch (Exception e) { Core.Log("요청 읽기 실패 " + file + ": " + e.Message); return; }
+            if (file.EndsWith(".req", StringComparison.OrdinalIgnoreCase) && Core.Str(req, "action") != "uninstall")
+            {
+                Core.Log("[보안] .req 파일은 지우기 요청만: " + Path.GetFileName(file));
+                return;
+            }
+            string action = Core.Str(req, "action");
             var ids = new List<string>();
             var arr = req.ContainsKey("ids") ? req["ids"] as System.Collections.IEnumerable : null;
             if (arr != null) foreach (object o in arr) if (o != null) ids.Add(o.ToString());
@@ -740,12 +788,27 @@ namespace CoreDot
 
             try
             {
+                // 사용자 쪽에서 온 것은 action 과 id 뿐 — 아는 action · id 모양이 아니면 아무것도 하지 않는다
+                string bad = UninstallLogic.ValidateRequest(action, ids);
+                if (bad != null) { Core.Log("요청 거부 " + rid + ": " + bad); throw new Exception(bad); }
                 if (action == "clear-spool")
                 {
                     Engine.ClearSpooler();
                     status["message"] = "인쇄 대기열을 비웠습니다";
                 }
-                else
+                else if (action == "uninstall")
+                {
+                    var cat = Catalog.Fetch();
+                    var engine = new Engine();
+                    engine.Report = delegate(string id, string state, string msg)
+                    {
+                        lock (statusLock) { items[id] = State(state, msg); }
+                        WriteStatus(status);
+                    };
+                    foreach (var id in ids) engine.Uninstall(cat, id);   // id 는 목록 · 코어닷프린터에서만 찾는다 (Engine.Uninstall)
+                    if (engine.NeedReboot) status["reboot"] = true;
+                }
+                else   // install · ensure
                 {
                     var cat = Catalog.Fetch();
                     var engine = new Engine();
@@ -762,9 +825,14 @@ namespace CoreDot
                         bool ok = engine.Install(cat, id);
                         if (id == "manager" && ok && i < ids.Count - 1)
                         {
-                            HandOff(rid, ids.GetRange(i + 1, ids.Count - i - 1), items, engine.NeedReboot || (status["reboot"] is bool && (bool)status["reboot"]), engine.SkipIfCurrent);
-                            WriteStatus(status);
-                            return;   // done 은 새 판이 쓴다
+                            var rest = ids.GetRange(i + 1, ids.Count - i - 1);
+                            if (HandOff(rid, rest, items, engine.NeedReboot || (status["reboot"] is bool && (bool)status["reboot"]), engine.SkipIfCurrent))
+                            {
+                                WriteStatus(status);
+                                return;   // done 은 새 판이 쓴다
+                            }
+                            lock (statusLock) foreach (var r in rest) items[r] = State("error", "새 관리센터로 넘기지 못함 — 다시 눌러 주세요");
+                            break;
                         }
                     }
                     Engine.EnsureAutostarts(cat);
@@ -783,7 +851,7 @@ namespace CoreDot
 
         /// <summary>같은 요청 번호로 남은 항목을 다시 적고 작업을 한 번 더 부른다 — 작업 설정이 '줄 세우기' 라 지금 것이
         /// 끝나면 새 판 exe 로 이어서 돈다. 관리센터 창은 같은 요청 번호의 상태를 계속 본다.</summary>
-        static void HandOff(string rid, List<string> rest, Dictionary<string, object> items, bool reboot, bool auto)
+        static bool HandOff(string rid, List<string> rest, Dictionary<string, object> items, bool reboot, bool auto)
         {
             var done = new Dictionary<string, object>();
             lock (statusLock)
@@ -802,11 +870,14 @@ namespace CoreDot
             req["reboot"] = reboot;
             req["by"] = "handoff";
             req["auto"] = auto;
-            File.WriteAllText(Path.Combine(Paths.Requests, rid + ".json"), Core.ToJson(req), Encoding.UTF8);
+            // 사용자도 쓰는 폴더 — 새 파일로만 만들고 (미리 둔 링크가 있으면 실패) 실제 위치를 확인한 뒤 쓴다
+            try { SafePath.CreateNewChecked(Path.Combine(Paths.Requests, rid + ".json"), requestsFinal, Core.ToJson(req)); }
+            catch (Exception e) { Core.Log("남은 항목 넘기기 실패: " + e.Message); return false; }
             handedOff = true;
             Core.Log("==== 요청 " + rid + " 남은 항목 [" + string.Join(", ", rest.ToArray()) + "] 을 새 관리센터로 넘김");
             try { Engine.Run(Engine.Sys32("schtasks.exe"), "/Run /TN \"" + ServiceClient.TaskPath + "\"", 30000); }
             catch (Exception e) { Core.Log("작업 다시 부르기 실패: " + e.Message); }
+            return true;
         }
 
         static Dictionary<string, object> State(string state, string msg)
@@ -848,11 +919,12 @@ namespace CoreDot
             req["ids"] = ids;
             req["by"] = Environment.UserName;
             req["auto"] = !interactive;   // 자동 업데이트 — 서비스가 이미 최신인 것은 다시 깔지 않는다
-            File.WriteAllText(Path.Combine(Paths.Requests, rid + ".json"), Core.ToJson(req), Encoding.UTF8);
+            string ext = action == "uninstall" ? ".req" : ".json";   // 지우기는 .req — 1.0.7 서비스가 읽지 않는 이름 (Service.Run)
+            File.WriteAllText(Path.Combine(Paths.Requests, rid + ext), Core.ToJson(req), Encoding.UTF8);
             int code = Engine.Run(Engine.Sys32("schtasks.exe"), "/Run /TN \"" + TaskPath + "\"", 30000);
             if (code != 0 && !interactive)
             {
-                Core.TryDelete(Path.Combine(Paths.Requests, rid + ".json"));
+                Core.TryDelete(Path.Combine(Paths.Requests, rid + ext));
                 throw new Exception("설치 작업을 부르지 못했습니다 (코드 " + code + ")");
             }
             if (code != 0)
